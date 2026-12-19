@@ -33,3 +33,13 @@ test('large exclusion lists survive a copy without bloating the HTTP request', (
   assert.ok(search.length < 500);
   assert.deepEqual(readRecommendationUrl('?' + search, '#' + hash, defaults).input, input);
 });
+
+test('AND links preserve each phrase, deduplicate whitespace and retain legacy single searches', () => {
+  const { input } = readRecommendationUrl('?q=내일+만나&q=내일만나&q=안녕', '', defaults);
+  assert.deepEqual(input.dialogue, ['내일 만나', '안녕']);
+  assert.equal(readRecommendationUrl('?q=안녕', '', defaults).input.dialogue, '안녕');
+  const dialogue = Array.from({ length: 8 }, (_, i) => '가'.repeat(99) + String.fromCharCode(0xac00 + i));
+  const url = recommendationUrl({ ...input, dialogue }, display);
+  assert.ok(url.search.length < 6000);
+  assert.deepEqual(readRecommendationUrl(url.search, '#' + url.hash, defaults).input.dialogue, dialogue);
+});

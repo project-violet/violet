@@ -1,3 +1,4 @@
+import { MAX_DIALOGUES } from '@violet-web/shared';
 import { Router } from 'express';
 import type {
   MessageSearchHistoryResponse,
@@ -424,6 +425,8 @@ function validRecommendations(data: RecommendationResponse, input: Recommendatio
       || !Number.isInteger(data.dialogueCount) || data.dialogueCount < data.scenes.length) return false;
     for (const scene of data.scenes) {
       if (!validId(scene?.articleId) || !Number.isInteger(scene.page) || scene.page < 0) return false;
+      if (scene.otherPages !== undefined && (!Array.isArray(scene.otherPages)
+        || scene.otherPages.length >= MAX_DIALOGUES || scene.otherPages.some(p => !Number.isInteger(p) || p < 0))) return false;
       hidden.add(scene.articleId);
     }
   }
@@ -450,7 +453,8 @@ messageSearchRouter.post('/recommend', async (req, res) => {
   const input: RecommendationRequest = { ids, excludeIds, method, nearby, minMatches, offset, limit, adjustments };
   const dialogue = req.body?.dialogue;
   if (dialogue !== undefined) {
-    if (!isDialogue(dialogue)) {
+    const phrases = Array.isArray(dialogue) ? dialogue : [dialogue];
+    if (!phrases.length || phrases.length > MAX_DIALOGUES || !phrases.every(isDialogue)) {
       res.status(400).json({ code: 'INVALID_RECOMMENDATION' });
       return;
     }

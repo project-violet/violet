@@ -1,10 +1,11 @@
-import { startTransition, useOptimistic, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, startTransition, useOptimistic, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { isAxiosError } from 'axios';
 import { Bookmark, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Columns2, GalleryHorizontal, Grid3X3, LayoutGrid, PanelLeftClose, PanelLeftOpen, Pin, Plus, RotateCcw, SlidersHorizontal, X, ZoomIn } from 'lucide-react';
-import { initial, MAX_SEEDS, validId, readRecommendationUrl, recommendationUrl, type Display } from './recommendation-url';
+import { MAX_DIALOGUES } from '@violet-web/shared';
+import { dialogueValue, initial, MAX_SEEDS, validId, readRecommendationUrl, recommendationUrl, type Display } from './recommendation-url';
 import type { RecommendationRequest, RecommendationResponse, RecommendationTerm, TermAdjustment } from '@violet-web/shared';
 import { getBookmarkArticles } from '../api/bookmarks';
 import { recommendWorks } from '../api/message-search';
@@ -65,6 +66,7 @@ function SeedPicker({ data, state }: { data?: RecommendationResponse; state: Sta
   const { t } = useTranslation();
   const { input: { ids, dialogue, nearby }, update, changeSeeds, display, show } = state;
   const { missingIds: missing = [], scenes = [] } = data ?? {};
+  const phrases = dialogue ? [dialogue].flat() : [];
   const maxManual = MAX_SEEDS - Number(!!dialogue);
   const { data: groups, isError } = useBookmarkGroups();
   const [text, setText] = useState('');
@@ -79,8 +81,10 @@ function SeedPicker({ data, state }: { data?: RecommendationResponse; state: Sta
       const q = value.trim().replace(/^[^가-힣\dA-Za-z]+|[^가-힣\dA-Za-z]+$/g, '').replace(/\s+/g, ' ');
       if (!/^[가-힣]{2,100}$/.test(q.replace(/ /g, ''))) return setNote('dialogueInvalid');
       if (ids.length >= MAX_SEEDS) return setNote('reserve');
+      if (phrases.some(p => p.replace(/ /g, '') === q.replace(/ /g, ''))) return setNote('duplicateDialogue');
+      if (phrases.length >= MAX_DIALOGUES) return setNote('dialogueLimit');
       record.mutate(q);
-      update({ dialogue: q, nearby: dialogue ? nearby : true, adjustments: [], excludeIds: [] });
+      update({ dialogue: dialogueValue([...phrases, q]), nearby: dialogue ? nearby : true, adjustments: [], excludeIds: [] });
       setText(''); setNote('');
       return;
     }
@@ -89,6 +93,14 @@ function SeedPicker({ data, state }: { data?: RecommendationResponse; state: Sta
     const next = [...new Set([...ids, ...values])];
     if (next.length > maxManual) return setNote(dialogue ? 'reserve' : 'limit');
     changeSeeds(next); setText(''); setNote('');
+  }
+
+  function removeDialogue(index: number) {
+    const remaining = phrases.filter((_, i) => i !== index);
+    update(!remaining.length && !ids.length ? initial : {
+      dialogue: dialogueValue(remaining), nearby: !!remaining.length && nearby, adjustments: [],
+    });
+    setNote('');
   }
 
   const isDialogue = /[가-힣]/.test(text);
@@ -119,7 +131,7 @@ function SeedPicker({ data, state }: { data?: RecommendationResponse; state: Sta
               placeholder={t('recommend.ids')} onSelect={submit} />
           </div>
           <button className={s.primary} disabled={!text.trim() || loading}>
-            {isDialogue ? t('recommend.find') : <><Plus size={16} />{t('recommend.add')}</>}
+            {isDialogue ? t(dialogue ? 'recommend.andAdd' : 'recommend.find') : <><Plus size={16} />{t('recommend.add')}</>}
           </button>
         </form>
         <div className={s.group}>
@@ -144,21 +156,25 @@ function SeedPicker({ data, state }: { data?: RecommendationResponse; state: Sta
         </div>}
       </div>
       {dialogue && <div className={s.dialogue}>
-        <button onClick={() => {
-          update(ids.length ? { dialogue: undefined, nearby: false, adjustments: [] } : initial);
-          setNote('');
-        }} aria-label={t('recommend.clearDialogue')} title={t('recommend.clearDialogue')}>
-          <span>{dialogue}</span><X size={14} />
-        </button>
+        {phrases.map((phrase, i) => <Fragment key={phrase}>
+          {i > 0 && <span>{t('recommend.and')}</span>}
+          <button onClick={() => removeDialogue(i)}
+            aria-label={t('recommend.clearDialogue') + (phrases.length > 1 ? ' ' + phrase : '')}
+            title={t('recommend.clearDialogue')}>
+            <span>{phrase}</span><X size={14} />
+          </button>
+        </Fragment>)}
         {data && <span>{data.dialogueCount
           ? t('recommend.sceneCount', { n: scenes.length, total: data.dialogueCount.toLocaleString() })
-          : t('recommend.noDialogue')}</span>}
+          : t(phrases.length > 1 ? 'recommend.noIntersection' : 'recommend.noDialogue')}</span>}
       </div>}
-      {(isError || note) && <p role="status">{t('recommend.' + (isError ? 'bookmarkError' : note), { max: maxManual })}</p>}
+      {(isError || note) && <p role="status">{t('recommend.' + (isError ? 'bookmarkError' : note), { max: note === 'dialogueLimit' ? MAX_DIALOGUES : maxManual })}</p>}
       {!!(ids.length + scenes.length) && expanded && <div className={s.strip}>
-        {scenes.map(({ articleId, page }) => <Link key={articleId} to={'/viewer/' + articleId + '?page=' + (page + 1)}>
-          <WorkThumbnail articleId={articleId} /><span>#{articleId} · p{page + 1}</span>
-        </Link>)}
+        {scenes.flatMap(({ articleId, page, otherPages = [] }) =>
+          [page, ...otherPages].sort((a, b) => a - b).map(p =>
+            <Link key={articleId + '-' + p} to={'/viewer/' + articleId + '?page=' + (p + 1)}>
+              <WorkThumbnail articleId={articleId} /><span>#{articleId} · p{p + 1}</span>
+            </Link>))}
         {ids.map(id => <button key={id} disabled={loading} title={t('recommend.remove', { id })}
           aria-label={t('recommend.remove', { id })} onClick={() => { changeSeeds(ids.filter(x => x !== id)); setNote(''); }}>
           <WorkThumbnail articleId={id} /><span>#{id}</span><X size={15} />

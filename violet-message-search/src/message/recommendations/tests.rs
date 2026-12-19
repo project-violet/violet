@@ -172,7 +172,7 @@ fn only_repeated_openings_merge_and_a_single_example_still_works() {
         row(3, 4, opening),
         row(4, 1, "기차역"),
     ]);
-    let (_, groups) = extract(&store, &[1, 2, 3], &[], None);
+    let (_, groups) = extract(&store, &[1, 2, 3], &[], &[]);
     assert_eq!(groups, 2);
     let res = run(
         &store,
@@ -273,7 +273,7 @@ fn dialogue_mines_only_nearby_lines_and_excludes_direct_hits() {
         row(6, 1, "기다려준"),
     ]);
     let request = |q: &str| Request {
-        dialogue: Some(q.into()),
+        dialogue: Some(Dialogue::One(q.into())),
         ..Default::default()
     };
     let a = run(&store, request("기다려 줘")).unwrap();
@@ -308,7 +308,7 @@ fn direct_matches_beyond_the_scene_limit_are_also_excluded() {
     let a = run(
         &store,
         Request {
-            dialogue: Some("기다려줘".into()),
+            dialogue: Some(Dialogue::One("기다려줘".into())),
             ..Default::default()
         },
     )
@@ -334,7 +334,7 @@ fn repeated_scenes_at_different_offsets_take_one_slot_and_one_result() {
     let res = run(
         &store,
         Request {
-            dialogue: Some("기다려줘".into()),
+            dialogue: Some(Dialogue::One("기다려줘".into())),
             ..Default::default()
         },
     )
@@ -357,7 +357,7 @@ fn only_dialogue_defaults_to_a_local_window() {
         row(3, 11, "도서관"),
     ]);
     let query = |nearby| Request {
-        dialogue: Some("기다려줘".into()),
+        dialogue: Some(Dialogue::One("기다려줘".into())),
         nearby,
         min_matches: Some(2),
         ..Default::default()
@@ -381,12 +381,58 @@ fn extra_scenes_confirm_local_matches_once_per_work() {
         Scene {
             article_id: 1,
             page: 27,
+            other_pages: vec![],
         },
         Scene {
             article_id: 2,
             page: 20,
+            other_pages: vec![],
         },
     ];
     let ac = matcher(["도서관", "비행기"].into_iter()).unwrap();
     assert_eq!(corroborate(&store, &scenes, &ac), [2, 0]);
+}
+
+#[test]
+fn and_dialogue_requires_every_phrase_and_samples_both_windows() {
+    let store = MessageStore::from_messages(vec![
+        row(1, 2, "기다려줘"),
+        row(1, 1, "도서관"),
+        row(1, 20, "내일만나"),
+        row(1, 21, "비행기"),
+        row(1, 9, "자전거"),
+        row(2, 2, "기다려줘"),
+        row(2, 6, "기다려줘"),
+        row(3, 1, "내일만나"),
+        row(4, 1, "도서관"),
+        row(4, 2, "비행기"),
+        row(5, 1, "자전거"),
+        row(6, 2, "기다려줘내일만나"),
+    ]);
+    let request = |queries: &[&str]| Request {
+        dialogue: Some(Dialogue::All(
+            queries.iter().map(|q| q.to_string()).collect(),
+        )),
+        ..Default::default()
+    };
+    let a = run(&store, request(&["기다려줘", "내일 만나"])).unwrap();
+    assert_eq!(a.dialogue_count, 2);
+    assert_eq!(a.scenes.len(), 2);
+    let scene = a.scenes.iter().find(|s| s.article_id == 1).unwrap();
+    assert_eq!(scene.distance(2), 0);
+    assert_eq!(scene.distance(20), 0);
+    assert_eq!(a.total, 1);
+    assert_eq!(a.results[0].article_id, 4);
+    assert_eq!(a.results[0].matches.len(), 2);
+    let b = run(&store, request(&["내일만나", "기다려 줘", "기다려줘"])).unwrap();
+    assert!(b.reused);
+    let c = run(&store, request(&["내일만나", "기다려줘", "도서관"])).unwrap();
+    assert_eq!(c.dialogue_count, 1);
+    assert!(!c.reused);
+    let d = run(&store, request(&["내일만나", "산책하자"])).unwrap();
+    assert_eq!(d.dialogue_count, 0);
+    assert!(d.results.is_empty());
+    for bad in [&[][..], &["가나", " "], &["가나"; MAX_DIALOGUES + 1]] {
+        assert!(matches!(run(&store, request(bad)), Err(Error::Invalid)));
+    }
 }

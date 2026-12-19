@@ -1,3 +1,4 @@
+import { MAX_DIALOGUES } from '@violet-web/shared';
 import type { RecommendationRequest } from '@violet-web/shared';
 import type { RecommendationView } from '../stores/app-store';
 
@@ -28,10 +29,22 @@ function integer(raw: string | null, max: number) {
   return Number.isInteger(n) && n >= 1 && n <= max ? n : 1;
 }
 
+export function dialogueValue(phrases: string[]) {
+  return phrases.length > 1 ? phrases : phrases[0];
+}
+
 export function readRecommendationUrl(search: string, hash: string, defaults: Pick<Display, 'view' | 'width' | 'zoom'>) {
   const p = new URLSearchParams(search);
-  const raw = p.get('q')?.trim().replace(/\s+/g, ' ') ?? '';
-  const dialogue = /^[가-힣]{2,100}$/.test(raw.replace(/ /g, '')) ? raw : undefined;
+  const fragment = new URLSearchParams(hash.slice(1));
+  const phrases: string[] = [];
+  for (const raw of [...p.getAll('q'), ...fragment.getAll('q')]) {
+    const phrase = raw.trim().replace(/\s+/g, ' ');
+    const key = phrase.replace(/ /g, '');
+    if (!/^[가-힣]{2,100}$/.test(key) || phrases.some(q => q.replace(/ /g, '') === key)) continue;
+    phrases.push(phrase);
+    if (phrases.length === MAX_DIALOGUES) break;
+  }
+  const dialogue = dialogueValue(phrases);
   const seeds = ids(p.get('ids'), MAX_SEEDS - Number(!!dialogue));
   const adjustments: RecommendationRequest['adjustments'] = [];
   for (const value of p.getAll('term')) {
@@ -46,7 +59,7 @@ export function readRecommendationUrl(search: string, hash: string, defaults: Pi
     nearby: p.has('nearby') ? p.get('nearby') === '1' : !!dialogue,
     minMatches: integer(p.get('min'), 32),
     offset: (integer(p.get('page'), 0xffffffff) - 1) * initial.limit,
-    excludeIds: ids(p.get('exclude') ?? new URLSearchParams(hash.slice(1)).get('exclude'), 5000)
+    excludeIds: ids(p.get('exclude') ?? fragment.get('exclude'), 5000)
       .filter(id => !seeds.includes(id)),
   };
   const view = p.get('view');
@@ -70,7 +83,7 @@ export function readRecommendationUrl(search: string, hash: string, defaults: Pi
 export function recommendationUrl(input: RecommendationRequest, display: Display) {
   const p = new URLSearchParams();
   if (!input.dialogue && !input.ids.length) return { search: '', hash: '' };
-  if (input.dialogue) p.set('q', input.dialogue);
+  if (input.dialogue) for (const q of [input.dialogue].flat()) p.append('q', q);
   if (input.ids.length) p.set('ids', input.ids.join(','));
   if (input.offset) p.set('page', String(input.offset / input.limit + 1));
   if (input.method !== initial.method) p.set('method', input.method);
@@ -89,6 +102,11 @@ export function recommendationUrl(input: RecommendationRequest, display: Display
   if (input.excludeIds.length) {
     const target = input.excludeIds.length > 100 ? hash : p;
     target.set('exclude', input.excludeIds.join(','));
+  }
+  if (p.toString().length > 6000) {
+    const [first, ...rest] = p.getAll('q');
+    if (first) p.set('q', first);
+    for (const q of rest) hash.append('q', q);
   }
   return { search: p.toString(), hash: hash.toString() };
 }

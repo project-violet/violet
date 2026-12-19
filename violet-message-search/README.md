@@ -19,16 +19,21 @@ curl -s http://127.0.0.1:12332/recommend -H 'Content-Type: application/json' \
 ```
 
 To start from a line of dialogue, send `{"dialogue":"내일 만나"}`.
-The query accepts 2–100 Korean syllables and ignores whitespace. It matches
-an exact substring of a single indexed OCR line. The server picks the
-highest-confidence matching page per work and mines other lines on that page
-and its two neighbors. It skips lines containing the query and excludes all
+For work-level AND, send `{"dialogue":["내일 만나","도서관"]}` with up to eight phrases.
+Each phrase must match an exact substring of a single indexed OCR line in
+the same work. The lines may be on different pages. Each phrase accepts
+2–100 Korean syllables ignoring whitespace. The server picks the
+highest-confidence matching page per phrase per work and mines other lines
+within one page of any selected page. Each work counts once. The response
+includes distinct additional zero-based pages in `otherPages` when present.
+It skips lines containing any query phrase and excludes all
 directly matched works from recommendations, including those beyond the sample
 limit. The response reports the number of direct matches in works as
 `dialogueCount` and the sampled sources as `scenes` with zero-based pages.
 You can also supply up to 63 explicit `ids` with a query. These take priority
 as whole-work examples, leaving the remaining slots for scene sampling.
-Dialogue searches default to `nearby: true`. Set it to false to score whole
+Dialogue searches default to `nearby: true`. This controls recommendation
+scoring only. It does not constrain the input phrases. Set it to false to score whole
 works. When sampling, matches at the start or end of an OCR line have priority
 because the index loses word boundaries. Windows sharing two long lines with
 the sample are skipped. After ranking, identical long evidence passages (the

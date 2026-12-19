@@ -8,9 +8,11 @@ export interface TermAdjustment {
   required: boolean;
 }
 
+export const MAX_DIALOGUES = 8;
+
 export interface RecommendationRequest {
   ids: number[];
-  dialogue?: string;
+  dialogue?: string | string[];
   excludeIds: number[];
   method: RecommendationMethod;
   nearby: boolean;
@@ -43,6 +45,7 @@ export interface RecommendedWork {
 }
 
 export interface RecommendationScene {
+  otherPages?: number[];
   articleId: number;
   page: number;
 }

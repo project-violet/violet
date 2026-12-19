@@ -148,7 +148,7 @@ test('recommendations forward only ranking inputs and require usable page eviden
   let status = 200;
   let calls = 0;
   let dialogueMode = false;
-  const sceneInput = { ...input, dialogue: '내일 만나', ids: [] };
+  const sceneInput = { ...input, dialogue: '내일 만나' as string | string[], ids: [] };
   globalThis.fetch = async (url, init) => {
     calls++;
     assert.equal(new URL(String(url)).pathname, '/recommend');
@@ -165,6 +165,7 @@ test('recommendations forward only ranking inputs and require usable page eviden
   try {
     for (const patch of [
       { ids: [] }, { ids: [0] }, { ids: Array(65).fill(1) }, { limit: 61 }, { method: 'bogus' },
+      { dialogue: [] }, { dialogue: ['내일 만나', 42] }, { dialogue: Array(9).fill('안녕') },
       { dialogue: '  ' }, { dialogue: 4 }, { dialogue: '가'.repeat(101) }, { dialogue: '내일 만나', ids: Array(64).fill(1) },
       { minMatches: 0 }, { offset: -1 }, { nearby: 1 }, { excludeIds: ['4'] }, { baseUrl: 'file:///tmp' },
       { adjustments: [{ ...input.adjustments[0], weight: 0 }] }, { adjustments: [...input.adjustments, ...input.adjustments] },
@@ -175,6 +176,8 @@ test('recommendations forward only ranking inputs and require usable page eviden
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), result);
     dialogueMode = true;
+    assert.equal((await send(sceneInput)).status, 200);
+    sceneInput.dialogue = ['내일 만나', '여기서'];
     assert.equal((await send(sceneInput)).status, 200);
     result.results = [{ ...work, articleId: 5 }];
     assert.equal((await send(sceneInput)).status, 502);

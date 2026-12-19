@@ -12,6 +12,7 @@ use super::{convert_query, ArticleRows, MessageSource, MessageStore, MESSAGES};
 use crate::displant::HangulConverter;
 
 const MAX_SEEDS: usize = 64; // one bit per work
+const MAX_DIALOGUES: usize = 8;
 const MAX_TERMS: usize = 32;
 const MAX_PATTERNS: usize = 4096;
 const MIN_CONFIDENCE: f32 = 0.7;
@@ -33,11 +34,18 @@ pub struct Adjustment {
     required: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Dialogue {
+    One(String),
+    All(Vec<String>),
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Request {
     ids: Vec<u32>,
-    dialogue: Option<String>,
+    dialogue: Option<Dialogue>,
     exclude_ids: Vec<u32>,
     adjustments: Vec<Adjustment>,
     method: Method,
@@ -114,11 +122,21 @@ struct Candidate {
 struct Scene {
     article_id: u32,
     page: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    other_pages: Vec<u32>,
+}
+
+impl Scene {
+    fn distance(&self, page: u32) -> u32 {
+        self.other_pages
+            .iter()
+            .fold(self.page.abs_diff(page), |d, p| d.min(p.abs_diff(page)))
+    }
 }
 
 pub(super) struct Profile {
     seeds: Vec<u32>,
-    dialogue: Option<String>,
+    dialogue: Vec<String>,
     scenes: Vec<Scene>,
     dialogue_count: usize,
     records: usize,
@@ -138,12 +156,20 @@ fn run(store: &MessageStore, mut request: Request) -> Result<Response, Error> {
     let start = Instant::now();
     let min_matches = request.min_matches.unwrap_or(1);
     let limit = request.limit.unwrap_or(24);
-    let dialogue = request
-        .dialogue
-        .take()
-        .map(|q| q.split_whitespace().collect::<String>());
-    if (request.ids.is_empty() && dialogue.is_none())
-        || dialogue.as_ref().is_some_and(|q| {
+    let mut dialogue = match request.dialogue.take() {
+        None => vec![],
+        Some(Dialogue::One(q)) => vec![q],
+        Some(Dialogue::All(q)) if (1..=MAX_DIALOGUES).contains(&q.len()) => q,
+        _ => return Err(Error::Invalid),
+    };
+    for q in &mut dialogue {
+        q.retain(|c| !c.is_whitespace());
+    }
+    // AND is commutative, including on cache hits.
+    dialogue.sort_unstable();
+    dialogue.dedup();
+    if (request.ids.is_empty() && dialogue.is_empty())
+        || dialogue.iter().any(|q| {
             !(2..=100).contains(&q.chars().count())
                 || !q.chars().all(|c| ('가'..='힣').contains(&c))
                 || request.ids.len() >= MAX_SEEDS
@@ -251,7 +277,7 @@ fn extract(
     store: &MessageStore,
     seeds: &[u32],
     scenes: &[Scene],
-    dialogue: Option<&str>,
+    dialogue: &[String],
 ) -> (Vec<Pattern>, usize) {
     let mut phrases = HashMap::<String, Support>::new();
     // Bound scratch space independently of page counts. Sample across a
@@ -261,7 +287,7 @@ fn extract(
     let sources = seeds
         .iter()
         .map(|&id| (id, None))
-        .chain(scenes.iter().map(|s| (s.article_id, Some(s.page))));
+        .chain(scenes.iter().map(|s| (s.article_id, Some(s))));
     for (i, (id, center)) in sources.enumerate() {
         let rows = &store.by_article[&id];
         let mut remaining = quota.min(12_000);
@@ -276,7 +302,7 @@ fn extract(
             }
             let index = index as usize;
             let page = store.messages.location(index).1;
-            if center.is_some_and(|p| p.abs_diff(page) > 1) {
+            if center.is_some_and(|p| p.distance(page) > 1) {
                 continue;
             }
             let msg = store.message_at(index);
@@ -286,7 +312,7 @@ fn extract(
             let text = HangulConverter::keyboard_to_hangul(
                 &msg.message.chars().take(384).collect::<String>(),
             );
-            if dialogue.is_some_and(|q| text.contains(q)) {
+            if dialogue.iter().any(|q| text.contains(q)) {
                 continue;
             }
             let chars: Vec<_> = text.chars().take(remaining).collect();
@@ -303,12 +329,12 @@ fn extract(
                         continue;
                     }
                     let phrase: String = window.iter().collect();
-                    if dialogue.is_some_and(|q| q.contains(&phrase)) {
+                    if dialogue.iter().any(|q| q.contains(&phrase)) {
                         continue;
                     }
                     let s = phrases.entry(phrase).or_default();
                     s.works |= 1 << i;
-                    if center == Some(page) {
+                    if center.is_some_and(|s| s.distance(page) == 0) {
                         s.same_page |= 1 << i;
                     }
                     if center.is_some() || page < 4 {
@@ -436,7 +462,7 @@ fn corroborate(store: &MessageStore, scenes: &[Scene], ac: &Matcher) -> Vec<u32>
             ac,
             |term, ix| {
                 if last[term] != Some(scene.article_id)
-                    && store.messages.location(ix as usize).1.abs_diff(scene.page) <= 1
+                    && scene.distance(store.messages.location(ix as usize).1) <= 1
                 {
                     last[term] = Some(scene.article_id);
                     counts[term] += 1;
@@ -546,42 +572,52 @@ fn select_terms(
     selected
 }
 
-// Keep one high-confidence page per work. Exclude every direct hit from
+// Keep one high-confidence page per phrase and work. Exclude every direct hit from
 // recommendations, including works beyond the context sampling budget.
 fn find_scenes(
     store: &MessageStore,
     seeds: &[u32],
-    query: &str,
+    queries: &[String],
 ) -> Result<(Vec<Scene>, HashSet<u32>), Error> {
-    let ac = matcher(std::iter::once(query))?;
-    let key = convert_query(query);
+    let ac = matcher(queries.iter().map(String::as_str))?;
+    let keys: Vec<_> = queries.iter().map(|q| convert_query(q)).collect();
     let mut hits: Vec<_> = store
         .by_article
         .par_iter()
         .filter_map(|(&id, rows)| {
-            let mut best = None;
-            scan(store, rows, &ac, |_, index| {
-                let confidence = store.messages.key(index as usize).1;
+            // Scan all phrases together. Repeated hits for one cannot satisfy another.
+            let mut best = [None; MAX_DIALOGUES];
+            scan(store, rows, &ac, |term, index| {
+                let (range, confidence) = store.messages.key(index as usize);
                 let page = store.messages.location(index as usize).1;
-                let line = store.message_at(index as usize).message;
-                // With whitespace removed, middle-of-line matches may span
-                // unrelated words. Prefer a visible boundary when available.
-                let edge = line.starts_with(&key) || line.ends_with(&key);
-                if best.is_none_or(|(score, p, _)| {
+                if best[term].is_none_or(|(score, p, _)| {
                     confidence > score || (confidence == score && page < p)
                 }) {
-                    best = Some((confidence, page, edge));
+                    let line = range.bytes(&store.message_bytes);
+                    let key = keys[term].as_bytes();
+                    let edge = line.starts_with(key) || line.ends_with(key);
+                    best[term] = Some((confidence, page, edge));
                 }
             });
-            best.map(|(score, page, edge)| {
-                (
-                    (edge, score),
-                    Scene {
-                        article_id: id,
-                        page,
-                    },
-                )
-            })
+            let (mut score, page, edge) = best[0]?;
+            let mut boundaries = usize::from(edge);
+            let mut other_pages = Vec::new();
+            for &entry in &best[1..queries.len()] {
+                let (confidence, other, at_edge) = entry?;
+                score = score.min(confidence);
+                boundaries += usize::from(at_edge);
+                if other != page && !other_pages.contains(&other) {
+                    other_pages.push(other);
+                }
+            }
+            Some((
+                (boundaries, score),
+                Scene {
+                    article_id: id,
+                    page,
+                    other_pages,
+                },
+            ))
         })
         .collect();
     hits.sort_unstable_by(|(a, x), (b, y)| {
@@ -600,7 +636,7 @@ fn find_scenes(
         let mut lines = HashSet::new();
         for ix in store.by_article[&scene.article_id].iter() {
             let ix = ix as usize;
-            if store.messages.location(ix).1.abs_diff(scene.page) > 1 {
+            if scene.distance(store.messages.location(ix).1) > 1 {
                 continue;
             }
             let (range, confidence) = store.messages.key(ix);
@@ -623,17 +659,14 @@ fn find_scenes(
     Ok((scenes, direct))
 }
 
-fn analyze(
-    store: &MessageStore,
-    seeds: Vec<u32>,
-    dialogue: Option<String>,
-) -> Result<Profile, Error> {
-    let (mut scenes, direct) = match dialogue.as_deref() {
-        Some(query) => find_scenes(store, &seeds, query)?,
-        None => Default::default(),
+fn analyze(store: &MessageStore, seeds: Vec<u32>, dialogue: Vec<String>) -> Result<Profile, Error> {
+    let (mut scenes, direct) = if dialogue.is_empty() {
+        Default::default()
+    } else {
+        find_scenes(store, &seeds, &dialogue)?
     };
     let extra = scenes.split_off(scenes.len().min(MAX_SEEDS - seeds.len()));
-    let (patterns, groups) = extract(store, &seeds, &scenes, dialogue.as_deref());
+    let (patterns, groups) = extract(store, &seeds, &scenes, &dialogue);
     let mut profile = Profile {
         seeds,
         dialogue,
@@ -795,7 +828,7 @@ fn rank(
         weights: [0.0; MAX_TERMS],
         required: 0,
         min_matches,
-        nearby: request.nearby.unwrap_or(profile.dialogue.is_some()),
+        nearby: request.nearby.unwrap_or(!profile.dialogue.is_empty()),
     };
     let mut tweaks: HashMap<_, _> = request.adjustments.iter().map(|a| (&a.text, a)).collect();
     if tweaks.len() != request.adjustments.len() {
@@ -826,7 +859,7 @@ fn rank(
     hits.sort_unstable_by(|(a, x), (b, y)| {
         y.score.total_cmp(&x.score).then_with(|| b.id.cmp(&a.id))
     });
-    if profile.dialogue.is_some() {
+    if !profile.dialogue.is_empty() {
         // Group alternate editions by the strongest evidence and its
         // neighbors, before pagination. Page numbers can differ by edition.
         let mut seen = HashSet::new();
