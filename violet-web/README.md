@@ -30,7 +30,7 @@ docker run -d \
 
 ### 요구사항
 
-- **Node.js** 18+
+- **Node.js** 22+ (Node 26 지원)
 - **pnpm** (`npm install -g pnpm`)
 
 ### 클론 및 설치
