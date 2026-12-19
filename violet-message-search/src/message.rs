@@ -631,8 +631,14 @@ impl MessageStore {
                     .map_err(|_| invalid_data("invalid raw UTF-8"))?;
             }
         }
-        self.shards
-            .extend(prefilter::build(&self.messages, &self.message_bytes, base)?);
+        let used = self.shards.iter().map(prefilter::Shard::edge_bytes).sum();
+        let budget = prefilter::EDGE_BUDGET.saturating_sub(used);
+        self.shards.extend(prefilter::build(
+            &self.messages,
+            &self.message_bytes,
+            base,
+            budget,
+        )?);
         Ok(())
     }
 

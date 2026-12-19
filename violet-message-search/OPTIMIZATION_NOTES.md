@@ -496,9 +496,10 @@ enough verified hits have OCR confidence of at least 1, only candidates at
 or above that confidence need verification. The profile's exact count now
 tracks verified hits and can vary with worker scheduling.
 
-Fuzzy search first visits messages with at least half of the query bigrams
-(60% for short queries). That pass supplies a top-k score for searching the
-remaining messages. An underfilled heap supplies zero. Both passes respect
+The initial bitmap implementation visited messages with at least half of
+the query bigrams first (60% for short queries). That pass supplies a
+top-k score for searching the remaining messages. An underfilled heap
+supplies zero. Both passes respect
 the article filter, avoid double-counting, and prune only through bounds
 on common bytes, common bigrams and message length. The split controls
 visit order. File position still breaks score and confidence ties. The
@@ -613,3 +614,47 @@ The median peak fell by 1,004 MiB (24.9%). The summed query time fell
 18.4%. Individual medians varied, with some short and range queries
 taking up to 0.23 ms longer. These measurements describe the benchmark
 process. They do not measure a long-running service with cached responses.
+
+## Position bounds for resident contains
+
+For messages of 25 bytes or more, the resident loader records byte presence
+in five overlapping spans measured from each end. It spends up to 416 MiB
+on these bitmaps across all loaded files. A bucket that does not fit uses
+the existing byte and bigram bounds. File layout and mobile search stay
+unchanged.
+
+For queries of 11–23 converted bytes, the seed pass now requires 60% of
+the query pairs rounded up, capped at ten. It defers messages longer
+than 48 bytes (64 for queries of 21–23 bytes). The second pass checks
+full windows and clipped prefixes and suffixes separately when the score
+cutoff is high enough. Bitmap counts combine eight rows at a time using
+carry-save addition. See [the proof and reproducible tie checks](PREFILTER_PROOF.md)
+for why changing the visit order and excluding candidates preserves ranking.
+
+### Comparison with ac33f8a
+
+The extended benchmark ran ten alternating pairs of fresh macOS arm64
+release processes with `raw` on the same 46,307,303 keyboard-only records.
+Each pair returned identical ordered JSON for all 24 searches with
+`take=100` and cold result caches. Times below are medians. Query times
+exclude startup, HTTP and serialization.
+
+| Measure | ac33f8a | Position bounds |
+| --- | ---: | ---: |
+| Peak process RSS (MiB) | 3,022.98 | 3,456.31 |
+| Estimated startup (s) | 0.855 | 1.009 |
+| 24 queries combined (ms) | 394.38 | 305.46 |
+| Contains 끝나면연락해줘 (ms) | 33.85 | 12.85 |
+| Contains 돌아오면얘기 (ms) | 18.39 | 8.35 |
+| Contains 천천히얘기해줄래 (ms) | 38.99 | 21.53 |
+| Contains 내일아침까지기다려줘 (ms) | 52.22 | 36.96 |
+| Contains 정확하게말해봐 (ms) | 31.01 | 16.57 |
+| Contains 보고해줘 (ms) | 9.70 | 9.86 |
+| Contains 친구 (ms) | 1.21 | 1.34 |
+
+In one profile of `끝나면연락해줘`, six hits were exact in both builds.
+The fuzzy count fell from 1,797,514 to 432,798. The median total time
+fell 22.5%, while some short queries took up to 0.16 ms longer. The
+largest observed peak RSS was 3,456.625 MiB (3.625 GB). A different
+corpus, concurrent requests or a growing result cache can raise this
+figure. The service has no hard 4 GB process limit.

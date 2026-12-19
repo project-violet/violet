@@ -121,11 +121,17 @@ rectangles, with full-width storage for values that cannot round-trip.
 Messages on the same page share an article and page number. No data
 migration is required.
 
+For resident `contains`, the loader reserves up to 416 MiB across all
+files for byte positions near the ends of long messages. Buckets that
+do not fit still use the byte and bigram index. See the
+[proof of the pruning bounds and tie handling](PREFILTER_PROOF.md).
+
 With `raw` and 46.3 million keyboard-only messages, median peak process
-RSS was 2.95 GiB in the extended benchmark. The total depends on message
-length, page grouping and the proportion of full-width values. Files with
-original OCR text also use a column of 12-byte ranges and the original
-bytes. See [measurements and metadata verification](OPTIMIZATION_NOTES.md#compact-resident-metadata).
+RSS was 3.38 GiB in the [extended benchmark](OPTIMIZATION_NOTES.md#position-bounds-for-resident-contains).
+Only the extra position bitmaps have a 416 MiB budget. Total RSS depends
+on message lengths, page grouping, [full-width metadata](OPTIMIZATION_NOTES.md#compact-resident-metadata)
+and the unbounded resident response cache. Files with original OCR text
+also use a column of 12-byte ranges and the original bytes.
 
 The optional reference test is the only consumer of the old C++ wrapper.
 Run it from this directory with a C++17 compiler and the pinned submodule
