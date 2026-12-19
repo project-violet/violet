@@ -157,6 +157,10 @@
   padding: 0;
 }
 
+.content:has(> :global(.recommendationsFill)) {
+  padding: 0;
+}
+
 .mobileDiscovery {
   display: none;
 }

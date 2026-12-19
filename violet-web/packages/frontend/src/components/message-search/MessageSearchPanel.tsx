@@ -1,11 +1,12 @@
-import { FormEvent, type KeyboardEvent, type ReactNode, useId, useCallback, useEffect, useRef, useState } from 'react';
+import { FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MessageSearchMode, MessageSearchFilters } from '@violet-web/shared';
 import { ArrowUp, Search } from 'lucide-react';
 import { useAppStore } from '../../stores/app-store';
 import { useMessageSearch } from '../../hooks/useMessageSearch';
-import { useMessageSearchHistory, useRecordMessageSearchHistory } from '../../hooks/useMessageSearchHistory';
+import { useRecordMessageSearchHistory } from '../../hooks/useMessageSearchHistory';
 import { MessageArticleConditions } from './MessageArticleConditions';
+import { SearchHistoryInput } from './SearchHistoryInput';
 import { MessageSearchGrid } from './MessageSearchGrid';
 import { LoadingSpinner } from '../common/LoadingSpinner';
 import styles from '../../pages/MessageSearchPage.module.css';
@@ -31,7 +32,6 @@ interface MessageSearchPanelProps {
 export function MessageSearchPanel({ query: queryFromUrl, mode, onSearch, filters = {}, articleIds, dateRange, showArticleConditions = false }: MessageSearchPanelProps) {
   const { t } = useTranslation();
   const pageRef = useRef<HTMLDivElement>(null);
-  const historyId = useId();
   const {
     messageSearchEnabled,
     messageSearchServerUrl,
@@ -44,8 +44,6 @@ export function MessageSearchPanel({ query: queryFromUrl, mode, onSearch, filter
   const [inputValue, setInputValue] = useState(queryFromUrl);
   const [articleInput, setArticleInput] = useState(filters.articleQuery || '');
   const [selectedMode, setSelectedMode] = useState<MessageSearchMode>(mode);
-  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
-  const [highlightedHistoryIndex, setHighlightedHistoryIndex] = useState(0);
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   const { data, isLoading, isError, error, refetch } = useMessageSearch(
@@ -59,9 +57,7 @@ export function MessageSearchPanel({ query: queryFromUrl, mode, onSearch, filter
   );
   const searchError = error as { response?: { data?: { code?: string } }; code?: string } | null;
   const errorCode = searchError?.response?.data?.code || searchError?.code || '';
-  const { data: historyData } = useMessageSearchHistory(inputValue);
-  const recordHistory = useRecordMessageSearchHistory();
-  const historyItems = historyData?.items ?? [];
+  const recordHistory = useRecordMessageSearchHistory('message');
 
   useEffect(() => {
     setInputValue(queryFromUrl);
@@ -71,10 +67,6 @@ export function MessageSearchPanel({ query: queryFromUrl, mode, onSearch, filter
   useEffect(() => {
     setSelectedMode(mode);
   }, [mode]);
-
-  useEffect(() => {
-    setHighlightedHistoryIndex(0);
-  }, [historyItems.length, inputValue]);
 
   const getScrollContainer = useCallback(() => {
     return pageRef.current?.closest<HTMLElement>('[data-message-search-scroll], main') ?? null;
@@ -107,7 +99,6 @@ export function MessageSearchPanel({ query: queryFromUrl, mode, onSearch, filter
       void refetch();
     }
     onSearch(q, nextMode, conditions);
-    setIsHistoryOpen(false);
   };
 
   const handleSubmit = (event: FormEvent) => {
@@ -117,54 +108,6 @@ export function MessageSearchPanel({ query: queryFromUrl, mode, onSearch, filter
 
   const handleScrollToTop = () => {
     getScrollContainer()?.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const selectHistoryItem = (index: number) => {
-    const item = historyItems[index];
-    if (!item) return;
-    setInputValue(item.query);
-    executeSearch(item.query);
-  };
-
-  const handleHistoryKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
-
-    if (!isHistoryOpen) {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        setIsHistoryOpen(true);
-        setHighlightedHistoryIndex(0);
-        event.preventDefault();
-      }
-      return;
-    }
-
-    switch (event.key) {
-      case 'Escape':
-        setIsHistoryOpen(false);
-        event.preventDefault();
-        break;
-      case 'ArrowDown':
-        setHighlightedHistoryIndex((current) =>
-          historyItems.length > 0 ? (current + 1) % historyItems.length : 0,
-        );
-        event.preventDefault();
-        break;
-      case 'ArrowUp':
-        setHighlightedHistoryIndex((current) =>
-          historyItems.length > 0
-            ? (current - 1 + historyItems.length) % historyItems.length
-            : 0,
-        );
-        event.preventDefault();
-        break;
-      case 'Enter':
-      case 'Tab':
-        if (historyItems.length > 0) {
-          event.preventDefault();
-          selectHistoryItem(highlightedHistoryIndex);
-        }
-        break;
-    }
   };
 
   if (!messageSearchEnabled) {
@@ -182,59 +125,8 @@ export function MessageSearchPanel({ query: queryFromUrl, mode, onSearch, filter
           <div className={styles.searchRow}>
             <div className={styles.inputWrapper}>
               <Search size={18} className={styles.searchIcon} />
-              <input
-                className={styles.searchInput}
-                type="text"
-                value={inputValue}
-                onChange={(event) => {
-                  setInputValue(event.target.value);
-                  setIsHistoryOpen(true);
-                }}
-                onFocus={() => setIsHistoryOpen(true)}
-                onBlur={() => window.setTimeout(() => setIsHistoryOpen(false), 120)}
-                onKeyDown={handleHistoryKeyDown}
-                placeholder={t('messageSearch.placeholder')}
-                role="combobox"
-                aria-expanded={isHistoryOpen && historyItems.length > 0}
-                aria-autocomplete="list"
-                aria-controls={historyId}
-                aria-activedescendant={
-                  isHistoryOpen && historyItems.length > 0
-                    ? `${historyId}-${highlightedHistoryIndex}`
-                    : undefined
-                }
-              />
-              {isHistoryOpen && historyItems.length > 0 && (
-                <div
-                  id={historyId}
-                  className={styles.historyDropdown}
-                  role="listbox"
-                >
-                  <div className={styles.historyHeader}>
-                    {t('messageSearch.searchHistory')}
-                  </div>
-                  {historyItems.map((item, index) => (
-                    <button
-                      key={item.query}
-                      id={`${historyId}-${index}`}
-                      type="button"
-                      className={`${styles.historyItem} ${
-                        index === highlightedHistoryIndex ? styles.highlighted : ''
-                      }`}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onMouseEnter={() => setHighlightedHistoryIndex(index)}
-                      onClick={() => selectHistoryItem(index)}
-                      role="option"
-                      aria-selected={index === highlightedHistoryIndex}
-                    >
-                      <span className={styles.historyQuery}>{item.query}</span>
-                      <span className={styles.historyCount}>
-                        {t('messageSearch.historyCount', { count: item.searchCount })}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
+              <SearchHistoryInput scope="message" value={inputValue} onChange={setInputValue}
+                onSelect={executeSearch} placeholder={t('messageSearch.placeholder')} className={styles.searchInput} />
             </div>
 
             {showArticleConditions && <MessageArticleConditions value={articleInput} onChange={(value) => {

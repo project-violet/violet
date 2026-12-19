@@ -16,6 +16,7 @@ import { LlmSearchPage } from '../pages/LlmSearchPage';
 import { HotPage } from '../pages/HotPage';
 const KeywordGraphPage = lazy(() => import('../pages/KeywordGraphPage').then((module) => ({ default: module.KeywordGraphPage })));
 const WorkExperimentPage = lazy(() => import('../pages/WorkExperimentPage').then((module) => ({ default: module.WorkExperimentPage })));
+const RecommendationPage = lazy(() => import('../pages/RecommendationPage'));
 const AuthorSimilarityPage = lazy(() => import('../pages/AuthorSimilarityPage').then((module) => ({ default: module.AuthorSimilarityPage })));
 const ActivityPage = lazy(() => import('../pages/ActivityPage').then((module) => ({ default: module.ActivityPage })));
 
@@ -32,6 +33,7 @@ export function AppRoutes() {
         <Route path="hot" element={<HotPage />} />
         <Route path="ai-search" element={<AiSearchPage />} />
         <Route path="message-search" element={<MessageSearchPage />} />
+        <Route path="recommendations" element={<Suspense fallback={<LoadingSpinner />}><RecommendationPage /></Suspense>} />
         <Route path="llm-search" element={<LlmSearchPage />} />
         <Route path="keyword-graph" element={<Suspense fallback={<LoadingSpinner />}><KeywordGraphPage /></Suspense>} />
         <Route path="work-experiment" element={<Suspense fallback={<LoadingSpinner />}><WorkExperimentPage /></Suspense>} />

@@ -67,6 +67,12 @@ CREATE TABLE IF NOT EXISTS MessageSearchHistory (
   LastSearchedAt TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS RecommendationSearchHistory (
+  Query          TEXT PRIMARY KEY,
+  SearchCount    INTEGER NOT NULL DEFAULT 1,
+  LastSearchedAt TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS LlmSearchHistory (
   Query          TEXT PRIMARY KEY,
   TopK           INTEGER NOT NULL,

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use chrono::Local;
 use lazy_static::lazy_static;
 use message::mobile::{self, Scope};
+use message::recommendations;
 use message::{
     article_lists, load_messages, search_article, search_partial_contains,
     search_partial_contains_many, search_partial_contains_range, search_similar,
@@ -292,6 +293,25 @@ async fn lists() -> Result<Json<Vec<u32>>, Status> {
     Ok(Json(article_lists()))
 }
 
+#[post("/", format = "json", data = "<request>")]
+async fn recommend(
+    request: Json<recommendations::Request>,
+) -> Result<Json<recommendations::Response>, Status> {
+    if mobile::enabled() {
+        return Err(Status::NotImplemented);
+    }
+    let task =
+        rocket::tokio::task::spawn_blocking(move || recommendations::search(request.into_inner()));
+    task.await
+        .map_err(|_| Status::InternalServerError)?
+        .map(Json)
+        .map_err(|error| match error {
+            recommendations::Error::Invalid => Status::BadRequest,
+            recommendations::Error::TooBroad => Status::PayloadTooLarge,
+            recommendations::Error::Internal => Status::InternalServerError,
+        })
+}
+
 fn mobile_response<T>(result: std::io::Result<T>) -> Result<Json<T>, Status> {
     result.map(Json).map_err(|error| {
         eprintln!("[mobile] {error}");
@@ -371,5 +391,6 @@ fn rocket() -> _ {
         .mount("/wcontains", routes![wcontains, wcontains_many])
         .mount("/article", routes![article])
         .mount("/lists", routes![lists])
+        .mount("/recommend", routes![recommend])
         .mount("/mobile", routes![mobile_status, mobile_cancel])
 }

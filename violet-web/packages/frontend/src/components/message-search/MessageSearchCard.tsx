@@ -13,6 +13,8 @@ import styles from './MessageSearchCard.module.css';
 
 interface MessageSearchCardProps {
   result: MessageSearchResult;
+  showScore?: boolean;
+  zoomOnHover?: boolean;
 }
 
 interface ImageSize {
@@ -24,12 +26,13 @@ function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
-export function MessageSearchCard({ result }: MessageSearchCardProps) {
+export function MessageSearchCard({ result, showScore = true, zoomOnHover = false }: MessageSearchCardProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const cardRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [imageSize, setImageSize] = useState<ImageSize | null>(null);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [showInfoDialog, setShowInfoDialog] = useState(false);
   const [showPageThumbnails, setShowPageThumbnails] = useState(false);
   const { data: article } = useArticle(showInfoDialog ? result.articleId : 0);
@@ -86,7 +89,8 @@ export function MessageSearchCard({ result }: MessageSearchCardProps) {
     return { left, top, width, height };
   }, [imageSize, result.rect]);
 
-  const aspectRatio = imageSize ? `${imageSize.width} / ${imageSize.height}` : '2 / 3';
+  const dimensions = imageSize ?? gallery?.dimensions?.[result.page];
+  const aspectRatio = dimensions ? `${dimensions.width} / ${dimensions.height}` : '2 / 3';
 
   const openViewer = () => {
     navigate(`/viewer/${result.articleId}?page=${result.page + 1}`);
@@ -109,18 +113,25 @@ export function MessageSearchCard({ result }: MessageSearchCardProps) {
   return (
     <>
       <div ref={cardRef} className={`${styles.card} bookmark-hover-scope`} onClick={openViewer}>
-        <div className={styles.imageFrame} style={{ aspectRatio }}>
+        <div className={styles.imageFrame} style={{ aspectRatio }}
+          onPointerMove={zoomOnHover ? e => {
+            if (e.pointerType !== 'mouse') return;
+            const frame = e.currentTarget;
+            const rect = frame.getBoundingClientRect();
+            frame.style.setProperty('--zoom-origin', (e.clientX - rect.left) + 'px ' + (e.clientY - rect.top) + 'px');
+          } : undefined}>
           <BookmarkToggleButton articleId={result.articleId} />
 
-          {imageUrl ? (
-            <>
-              <div className={styles.scoreBar}>
-                <span>{t('messageSearch.score')}: {result.matchScore}</span>
-                <span>{t('messageSearch.correctness')}: {(result.correctness * 100).toFixed(2)}%</span>
-              </div>
+          {showScore && imageUrl && imageUrl !== failedUrl && <div className={styles.scoreBar}>
+            <span>{t('messageSearch.score')}: {result.matchScore}</span>
+            <span>{t('messageSearch.correctness')}: {(result.correctness * 100).toFixed(2)}%</span>
+          </div>}
+          {imageUrl && imageUrl !== failedUrl ? (
+            <div className={zoomOnHover ? styles.zoom : undefined}>
               <img
                 className={styles.image}
                 src={imageUrl}
+                onError={() => setFailedUrl(imageUrl)}
                 loading="lazy"
                 onLoad={(event) => {
                   const img = event.currentTarget;
@@ -145,10 +156,10 @@ export function MessageSearchCard({ result }: MessageSearchCardProps) {
                   }}
                 />
               )}
-            </>
+            </div>
           ) : (
             <div className={styles.placeholder}>
-              {isError
+              {isError || (imageUrl && imageUrl === failedUrl)
                 ? t('messageSearch.imageError')
                 : visible && gallery
                 ? t('messageSearch.invalidPage')

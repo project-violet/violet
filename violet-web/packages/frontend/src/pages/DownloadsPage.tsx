@@ -1,3 +1,4 @@
+import { Pagination } from '../components/common/Pagination';
 import { ScopedMessageSearchButton } from '../components/message-search/ScopedMessageSearchButton';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -15,7 +16,6 @@ import { useArticleTagSummary } from '../hooks/useArticleTagSummary';
 import { useLocalArticleSearch } from '../hooks/useLocalArticleSearch';
 import { useLocalSearchState } from '../hooks/useLocalSearchState';
 import { useAppStore } from '../stores/app-store';
-import { usePaginationKeyboard } from '../hooks/usePaginationKeyboard';
 import { useResultGridKeyboard } from '../hooks/useResultGridKeyboard';
 import { useToastStore } from '../stores/toast-store';
 import styles from './DownloadsPage.module.css';
@@ -137,8 +137,6 @@ export function DownloadsPage() {
     ['downloads', page, scrollMode, searchParams.toString()].join('|'),
   );
 
-  usePaginationKeyboard(page, totalPages, setPage, scrollMode === 'pagination');
-
   const handleReset = useCallback(() => {
     navigate('/downloads', { replace: true });
   }, [navigate]);
@@ -214,22 +212,7 @@ export function DownloadsPage() {
               />
             )}
 
-            {totalPages > 1 && (
-              <div className={styles.pagination}>
-                <button disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-                  {t('home.prev')}
-                </button>
-                <span>
-                  {page + 1} / {totalPages}
-                </span>
-                <button
-                  disabled={page >= totalPages - 1}
-                  onClick={() => setPage((p) => p + 1)}
-                >
-                  {t('home.next')}
-                </button>
-              </div>
-            )}
+            <Pagination page={page} totalPages={totalPages} onPage={setPage} />
           </>
         )}
       </DownloadProgressProvider>

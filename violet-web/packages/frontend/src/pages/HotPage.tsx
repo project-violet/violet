@@ -1,3 +1,4 @@
+import { Pagination } from '../components/common/Pagination';
 import { useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -8,7 +9,6 @@ import { useHot } from '../hooks/useHot';
 import { useArticleTagSummary } from '../hooks/useArticleTagSummary';
 import { useLocalArticleSearch } from '../hooks/useLocalArticleSearch';
 import { useLocalSearchState } from '../hooks/useLocalSearchState';
-import { usePaginationKeyboard } from '../hooks/usePaginationKeyboard';
 import { useAppStore } from '../stores/app-store';
 import type { HotPeriod } from '../api/hot';
 import styles from './HotPage.module.css';
@@ -69,9 +69,6 @@ export function HotPage() {
 
   // Build filtered rankInfo (preserve only articles that pass the local filter)
   const filteredRankInfo = rankInfo;
-
-  const totalPages = hasMore ? page + 2 : page + 1;
-  usePaginationKeyboard(page, totalPages, setPage, scrollMode === 'pagination');
 
   const handleReset = useCallback(() => {
     navigate('/hot', { replace: true });
@@ -134,17 +131,7 @@ export function HotPage() {
         <SearchResultGrid articles={filteredArticles} rankInfo={filteredRankInfo} />
       )}
 
-      {(hasMore || page > 0) && (
-        <div className={styles.pagination}>
-          <button disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-            {t('home.prev')}
-          </button>
-          <span>{page + 1}</span>
-          <button disabled={!hasMore} onClick={() => setPage((p) => p + 1)}>
-            {t('home.next')}
-          </button>
-        </div>
-      )}
+      <Pagination page={page} hasMore={hasMore} keyboard={scrollMode === 'pagination'} onPage={setPage} />
     </div>
   );
 }

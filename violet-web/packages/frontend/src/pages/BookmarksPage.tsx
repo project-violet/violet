@@ -1,3 +1,4 @@
+import { Pagination } from '../components/common/Pagination';
 import { ScopedMessageSearchButton } from '../components/message-search/ScopedMessageSearchButton';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router';
@@ -13,9 +14,7 @@ import { useArticleTagSummary } from '../hooks/useArticleTagSummary';
 import { useLocalArticleSearch } from '../hooks/useLocalArticleSearch';
 import { useLocalSearchState } from '../hooks/useLocalSearchState';
 import { useAppStore } from '../stores/app-store';
-import { usePaginationKeyboard } from '../hooks/usePaginationKeyboard';
 import { useResultGridKeyboard } from '../hooks/useResultGridKeyboard';
-import styles from './BookmarksPage.module.css';
 import { DateRangeFilter } from '../components/search/DateRangeFilter';
 import { updateDateParams } from '../components/search/date-range-model';
 import { buildLocalDateDistribution, filterItemsByDateRange } from '../components/search/local-date-range-model';
@@ -103,8 +102,6 @@ export function BookmarksPage() {
   useEffect(() => {
     if (page >= totalPages && totalPages > 0) setPage(totalPages - 1);
   }, [page, totalPages]);
-
-  usePaginationKeyboard(page, totalPages, setPage, scrollMode === 'pagination');
 
   // Memoize reset callback
   const handleReset = useCallback(() => {
@@ -209,25 +206,7 @@ export function BookmarksPage() {
               keyboardSelectedId={keyboardSelectedId}
               keyboardNavigation
             />
-            {totalPages > 1 && (
-              <div className={styles.pagination}>
-                <button
-                  disabled={page === 0}
-                  onClick={() => setPage((p) => p - 1)}
-                >
-                  {t('home.prev')}
-                </button>
-                <span>
-                  {page + 1} / {totalPages}
-                </span>
-                <button
-                  disabled={page >= totalPages - 1}
-                  onClick={() => setPage((p) => p + 1)}
-                >
-                  {t('home.next')}
-                </button>
-              </div>
-            )}
+            <Pagination page={page} totalPages={totalPages} onPage={setPage} />
           </>
         )
       )}

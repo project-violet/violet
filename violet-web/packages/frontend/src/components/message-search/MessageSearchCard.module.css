@@ -99,3 +99,19 @@
   color: var(--color-primary);
   text-decoration: underline;
 }
+
+@media (hover: hover) and (pointer: fine) {
+  .zoom {
+    position: absolute;
+    inset: 0;
+    transform-origin: var(--zoom-origin, center);
+    transition: transform .14s ease-out;
+  }
+  .zoom:hover {
+    transition-delay: .35s;
+    transform: scale(1.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zoom { transition-duration: 0s; }
+}

@@ -15,6 +15,8 @@ export type ViewMode = 'grid' | 'detail';
 export type ScrollMode = 'pagination' | 'infinite';
 export type TagClickAction = 'search' | 'dialog';
 
+export type RecommendationView = 'gallery' | 'pair' | 'strip' | 'compact';
+
 interface AppState {
   contentLanguage: ContentLanguage;
   uiLanguage: UILanguage;
@@ -32,6 +34,9 @@ interface AppState {
   messageSearchServerUrl: string;
   messageSearchResultLimit: number;
   messageSearchColumnWidth: number;
+  recommendationView: RecommendationView;
+  recommendationWidth: number;
+  recommendationZoom: boolean;
   llmSearchEnabled: boolean;
   llmSearchServerUrl: string;
   llmSearchTopK: number;
@@ -63,6 +68,9 @@ interface AppState {
   setMessageSearchServerUrl: (url: string) => void;
   setMessageSearchResultLimit: (limit: number) => void;
   setMessageSearchColumnWidth: (width: number) => void;
+  setRecommendationView: (view: RecommendationView) => void;
+  setRecommendationWidth: (width: number) => void;
+  setRecommendationZoom: (enabled: boolean) => void;
   setLlmSearchEnabled: (enabled: boolean) => void;
   setLlmSearchServerUrl: (url: string) => void;
   setLlmSearchTopK: (value: number) => void;
@@ -123,6 +131,9 @@ export const useAppStore = create<AppState>()(
       messageSearchServerUrl: 'http://127.0.0.1:12332',
       messageSearchResultLimit: 100,
       messageSearchColumnWidth: 420,
+      recommendationView: 'gallery',
+      recommendationWidth: 380,
+      recommendationZoom: true,
       llmSearchEnabled: true,
       llmSearchServerUrl: 'http://127.0.0.1:8788',
       llmSearchTopK: 10,
@@ -158,6 +169,9 @@ export const useAppStore = create<AppState>()(
       setMessageSearchServerUrl: (messageSearchServerUrl) => set({ messageSearchServerUrl }),
       setMessageSearchResultLimit: (messageSearchResultLimit) => set({ messageSearchResultLimit }),
       setMessageSearchColumnWidth: (messageSearchColumnWidth) => set({ messageSearchColumnWidth }),
+      setRecommendationView: (recommendationView) => set({ recommendationView }),
+      setRecommendationWidth: (recommendationWidth) => set({ recommendationWidth }),
+      setRecommendationZoom: (recommendationZoom) => set({ recommendationZoom }),
       setLlmSearchEnabled: (llmSearchEnabled) => set({ llmSearchEnabled }),
       setLlmSearchServerUrl: (llmSearchServerUrl) => set({ llmSearchServerUrl }),
       setLlmSearchTopK: (llmSearchTopK) => set({ llmSearchTopK }),

@@ -3,6 +3,7 @@ import { NavLink } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import {
   Activity,
+  Telescope,
   Beaker,
   Bookmark,
   BrainCircuit,
@@ -53,6 +54,7 @@ const tabletItems: NavItem[] = [
 const moreItems: NavItem[] = [
   { to: '/hot', labelKey: 'nav.hot', icon: Flame },
   ...tabletItems,
+  { to: '/recommendations', labelKey: 'nav.recommendations', icon: Telescope, feature: 'message' },
   { to: '/ai-search', labelKey: 'nav.aiSearch', icon: Sparkles, feature: 'ai' },
   { to: '/llm-search', labelKey: 'nav.llmSearch', icon: BrainCircuit, feature: 'llm' },
   { to: '/keyword-graph', labelKey: 'nav.keywordGraph', icon: Network },

@@ -21,6 +21,13 @@ static INDEX_FINAL_2: &[&str] = &[
     "q", "qt", "t", "T", "d", "w", "", "z", "x", "v", "g",
 ];
 
+// Unlike INDEX_FINAL_2 (legacy encoding), the decoder recognizes final ㅊ.
+const FINALS: &[&str] = &[
+    "", "r", "R", "rt", "s", "sw", "sg", "e", "f", "fr", "fa", "fq",
+    "ft", "fx", "fv", "fg", "a", "q", "qt", "t", "T", "d", "w", "c",
+    "z", "x", "v", "g",
+];
+
 #[derive(Debug)]
 struct HangulJamo {
     initial: u32,
@@ -130,14 +137,27 @@ impl HangulConverter {
         }
     }
 
+    /// Decide whether appending keyboard input preserves the last Hangul
+    /// syllable of a match, without decoding the entire line on every hit.
+    pub(crate) fn ends_syllable(last: char, tail: &[u8]) -> bool {
+        let Some(&next) = tail.first() else { return true };
+        let vowel = |key| INDEX_MEDIAL_2.iter().any(|s| s.as_bytes()[0] == key);
+        let jamo = Self::distortion(last as u32);
+        let final_keys = FINALS[jamo.final_ as usize].as_bytes();
+        if vowel(next) {
+            // A vowel moves a final to the next syllable or extends a medial.
+            if !final_keys.is_empty() { return false; }
+            let medial = INDEX_MEDIAL_2[jamo.medial as usize].as_bytes();
+            return !INDEX_MEDIAL_2.iter().any(|s| s.as_bytes().strip_prefix(medial) == Some(&[next]));
+        }
+        // A consonant immediately before a vowel belongs to the next syllable.
+        if tail.get(1).is_some_and(|&c| vowel(c)) { return true; }
+        !FINALS.iter().any(|s| s.as_bytes().strip_prefix(final_keys) == Some(&[next]))
+    }
+
     /// Best-effort inverse of two-set keyboard text. Removed whitespace, literal
     /// English, and characters omitted by legacy encoding cannot be recovered.
     pub fn keyboard_to_hangul(text: &str) -> String {
-        const FINALS: &[&str] = &[
-            "", "r", "R", "rt", "s", "sw", "sg", "e", "f", "fr", "fa", "fq",
-            "ft", "fx", "fv", "fg", "a", "q", "qt", "t", "T", "d", "w", "c",
-            "z", "x", "v", "g",
-        ];
         const INITIAL_JAMO: &str = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
         fn longest(text: &str, table: &[&str]) -> Option<(usize, usize)> {
             table.iter().enumerate()

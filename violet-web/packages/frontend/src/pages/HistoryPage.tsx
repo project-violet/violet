@@ -1,6 +1,6 @@
+import { Pagination } from '../components/common/Pagination';
 import { useState, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { getHistoryEntries } from '../api/history';
 import { useAllArticles } from '../hooks/useAllArticles';
@@ -12,7 +12,6 @@ import { useArticleTagSummary } from '../hooks/useArticleTagSummary';
 import { useLocalArticleSearch } from '../hooks/useLocalArticleSearch';
 import { useLocalSearchState } from '../hooks/useLocalSearchState';
 import { useAppStore } from '../stores/app-store';
-import { usePaginationKeyboard } from '../hooks/usePaginationKeyboard';
 import { useResultGridKeyboard } from '../hooks/useResultGridKeyboard';
 import styles from './HistoryPage.module.css';
 import { DateRangeFilter } from '../components/search/DateRangeFilter';
@@ -22,7 +21,6 @@ import { buildLocalDateDistribution, filterItemsByDateRange } from '../component
 const PAGE_SIZE = 30;
 
 export function HistoryPage() {
-  const { t } = useTranslation();
   const navigate = useNavigate();
   const { scrollMode } = useAppStore();
 
@@ -87,8 +85,6 @@ export function HistoryPage() {
     displayArticles,
     ['history', page, scrollMode, searchParams.toString()].join('|'),
   );
-
-  usePaginationKeyboard(page, totalPages, setPage, scrollMode === 'pagination');
 
   const handleReset = useCallback(() => {
     navigate('/history', { replace: true });
@@ -162,22 +158,7 @@ export function HistoryPage() {
             />
           )}
 
-          {totalPages > 1 && (
-            <div className={styles.pagination}>
-              <button disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-                {t('home.prev')}
-              </button>
-              <span>
-                {page + 1} / {totalPages}
-              </span>
-              <button
-                disabled={page >= totalPages - 1}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                {t('home.next')}
-              </button>
-            </div>
-          )}
+          <Pagination page={page} totalPages={totalPages} onPage={setPage} />
         </>
       )}
     </div>

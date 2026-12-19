@@ -22,6 +22,7 @@ import styles from './ArticleCard.module.css';
 
 interface ArticleCardProps {
   article: Article;
+  compactInfo?: boolean;
   viewMode?: ViewMode;
   aiScore?: number;
   aiDescription?: string;
@@ -36,7 +37,7 @@ function getTagOrder(ns: string): number {
   return TAG_ORDER[ns] ?? 3;
 }
 
-export const ArticleCard = memo(function ArticleCard({ article, viewMode = 'grid', aiScore, aiDescription, rank, viewCount, keyboardSelected = false }: ArticleCardProps) {
+export const ArticleCard = memo(function ArticleCard({ article, compactInfo = false, viewMode = 'grid', aiScore, aiDescription, rank, viewCount, keyboardSelected = false }: ArticleCardProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { src: thumbnailSrc, onLoadSuccess: onThumbnailLoad } = useCachedThumbnail(article.Id);
@@ -214,8 +215,8 @@ export const ArticleCard = memo(function ArticleCard({ article, viewMode = 'grid
             </div>
           )}
         </div>
-        <div className={styles.info}>
-          <div className={styles.title}>{article.Title}</div>
+        <div className={styles.info} data-compact={compactInfo || undefined}>
+          <div className={styles.title} title={compactInfo ? article.Title : undefined}>{article.Title}</div>
           <div className={styles.meta}>
             <span
               className={`${styles.articleId} ${styles.clickable}`}
