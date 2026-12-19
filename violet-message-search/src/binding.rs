@@ -3,6 +3,10 @@ pub trait SimilarityMethod: Sync {
         None
     }
 
+    fn full_query(&self) -> Option<&str> {
+        None
+    }
+
     fn substring(&self) -> Option<&str> {
         None
     }
@@ -111,21 +115,32 @@ fn ratio(sum: usize, common: usize, cutoff: f64) -> f64 {
     }
 }
 
-pub struct CachedRatio(Pattern);
+pub struct CachedRatio {
+    pattern: Pattern,
+    query: String,
+}
 impl CachedRatio {
     pub fn from(query: &str) -> Self {
-        Self(Pattern::new(query.as_bytes()))
+        Self {
+            pattern: Pattern::new(query.as_bytes()),
+            query: query.to_owned(),
+        }
     }
 }
 impl SimilarityMethod for CachedRatio {
+    fn full_query(&self) -> Option<&str> {
+        Some(&self.query)
+    }
+
     fn similarity(&self, message: &str, cutoff: f64) -> f64 {
-        let sum = self.0.len + message.len();
-        if ratio(sum, self.0.len.min(message.len()), cutoff) == 0.0 {
+        let sum = self.pattern.len + message.len();
+        if ratio(sum, self.pattern.len.min(message.len()), cutoff) == 0.0 {
             return 0.0;
         }
         ratio(
             sum,
-            self.0.lcs(message.as_bytes(), &mut self.0.scratch()),
+            self.pattern
+                .lcs(message.as_bytes(), &mut self.pattern.scratch()),
             cutoff,
         )
     }
@@ -152,19 +167,30 @@ impl CachedPartialRatio {
         if n > 64 || cutoff <= 0.0 {
             return true;
         }
-        // Every alignment is inside a block of 2n-1 bytes. With LCS k,
-        // its maximum possible score is 200k/(n+k), even at a clipped edge.
+        // The clipped alignments only touch the first or last n bytes.
+        // Interior windows must reach the full n-byte cutoff. Consecutive
+        // blocks overlap by n-1 so every full window lies inside one block.
+        let edge = |slice: &[u8]| {
+            let k = lcs64(&self.pattern.masks, slice);
+            200.0 * k as f64 >= (cutoff - 1e-10) * (n + k) as f64
+        };
+        if text.len() <= 2 * n {
+            return edge(text);
+        }
+        if edge(&text[..n]) || edge(&text[text.len() - n..]) {
+            return true;
+        }
         let mut pos = 0;
         loop {
-            let end = (pos + 2 * n - 1).min(text.len());
+            let end = (pos + 3 * n - 1).min(text.len());
             let k = lcs64(&self.pattern.masks, &text[pos..end]);
-            if 200.0 * k as f64 >= (cutoff - 1e-10) * (n + k) as f64 {
+            if 100.0 * k as f64 >= (cutoff - 1e-10) * n as f64 {
                 return true;
             }
             if end == text.len() {
                 return false;
             }
-            pos += n;
+            pos += 2 * n;
         }
     }
 

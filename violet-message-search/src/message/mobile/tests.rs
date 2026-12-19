@@ -14,7 +14,7 @@ fn block_validation_checks_boundaries_and_ignores_unused_gaps() {
     block.messages[0].message = TextRange { offset: 10, len: 1 };
     block.messages[1].message = TextRange { offset: 12, len: 1 };
     validate_block_text(&mut block, 10).unwrap();
-    assert_eq!(block.messages[1].message.offset, 2);
+    assert_eq!({ block.messages[1].message.offset }, 2);
     block.messages.truncate(1);
     block.message_bytes = "éa".as_bytes().to_vec();
     assert!(validate_block_text(&mut block, 0).is_err());

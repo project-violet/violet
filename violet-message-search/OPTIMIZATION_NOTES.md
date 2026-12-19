@@ -376,7 +376,7 @@ experiments above, the remaining safe wins are not obvious; further work likely
 requires either deeper RapidFuzz internals work or a larger indexed search
 design.
 
-## Resident search on the Korean FSCM corpus
+## Resident search on the Korean FSCM corpus at 8f93e91
 
 Reproduce with a release build and a new process per run. Use `--dump`
 after the file path only when local result inspection is needed. It prints
@@ -417,7 +417,7 @@ pairs matched the baseline. Equal scores and confidence now use file position
 as the final tie break. At a tied cutoff this can change which records appear.
 All three optimized runs returned identical ordered results.
 
-## Native Rust scoring
+## Native Rust scoring at a65ac07
 
 The production scorer uses keyboard bytes and the Indel normalization
 `100 * (1 - distance / combined_length)`. It keeps the full and partial
@@ -484,5 +484,81 @@ single short scalar path avoids duplicating the kernel.
 An experimental eight-lane NEON LCS loop took 18 ms on pre-transposed
 equal-length input or 27 ms including transposition. That experiment
 does not include grouping variable-length messages, window shifts or
-cutoff pruning. Production SIMD batches the fixed-width signatures and
-preserves file order for the variable-length scorer.
+cutoff pruning. At `a65ac07`, SIMD batched the fixed-width signatures
+and preserved file order for the variable-length scorer.
+
+## Resident bitmap index
+
+Resident searches over 2–64 converted bytes use length buckets in shards
+of 65,536 records. Each bitmap word covers 64 messages. Exact substring
+search intersects the query bigram rows and verifies the message text. Once
+enough verified hits have OCR confidence of at least 1, only candidates at
+or above that confidence need verification. The profile's exact count now
+tracks verified hits and can vary with worker scheduling.
+
+Fuzzy search first visits messages with at least half of the query bigrams
+(60% for short queries). That pass supplies a top-k score for searching the
+remaining messages. An underfilled heap supplies zero. Both passes respect
+the article filter, avoid double-counting, and prune only through bounds
+on common bytes, common bigrams and message length. The split controls
+visit order. File position still breaks score and confidence ties. The
+scorer now checks clipped edges separately from interior windows on long
+messages. The heap lowers its pruning threshold by one floating-point step
+so rounding a percentage back to a fraction cannot discard a tie.
+
+Contiguous articles use a range. Articles split across runs fall back to
+individual indices. The resident loader allocates the original-text column
+only when it encounters stored OCR. The bitmap index itself is larger than
+the old eight-byte signature. Memory can increase on corpora with longer
+messages, stored originals, or builds without `raw`. Mobile mode skips the
+index. No FSCM conversion is required.
+
+### Comparison with a65ac07
+
+```sh
+cargo build --release --features raw --example query_bench
+FSCM_PROFILE=1 target/release/examples/query_bench /path/to/merged-0.fscm --extended
+```
+
+Both versions used the extended benchmark driver, stable Rust release
+builds with `raw`, and the same 46,307,303 keyboard-only records on macOS
+arm64. Each of three alternating pairs started fresh processes. Queries
+requested 100 results with a cold result cache. Range queries included IDs
+1,500,000 through 3,500,000. Median engine times exclude process startup,
+HTTP, and JSON encoding. All 24 ordered JSON results matched in all three
+pairs, including scores, OCR text and coordinates. Use `--dump` only when
+the output can safely include dialogue.
+
+| Operation | Query | a65ac07 ms | Bitmap ms |
+| --- | --- | ---: | ---: |
+| Contains | 보고 | 10.24 | 1.87 |
+| Contains | 친구 | 6.89 | 1.17 |
+| Contains | 다녀왔어 | 5.40 | 1.86 |
+| Contains | 보고해줘 | 50.31 | 10.66 |
+| Contains | 돌아오면얘기 | 42.13 | 21.06 |
+| Contains | 제대로들려줘 | 50.93 | 7.89 |
+| Contains, range | 친구 | 8.34 | 1.71 |
+| Contains, range | 보고 | 11.50 | 1.67 |
+| Contains | 아 | 89.04 | 2.66 |
+| Contains | 뭐 | 66.83 | 0.92 |
+| Contains | 보고싶었어 | 3.64 | 1.08 |
+| Contains | 끝나면연락해줘 | 175.39 | 39.94 |
+| Contains | 천천히얘기해줄래 | 168.86 | 50.50 |
+| Contains | 내일아침까지기다려줘 | 206.30 | 67.46 |
+| Contains | xqzvkjwxy | 234.27 | 112.59 |
+| Contains | abcdefg12345 | 191.14 | 87.51 |
+| Contains | aaaaaaaa | 146.52 | 17.61 |
+| Contains | 오랜만이야 | 5.19 | 1.00 |
+| Contains | 말해줄수있어 | 46.48 | 17.30 |
+| Contains | 정확하게말해봐 | 180.45 | 32.98 |
+| Similar | 보고 | 63.82 | 2.33 |
+| Similar | 보고해줘 | 65.46 | 4.33 |
+| Similar | 제대로들려줘 | 74.94 | 7.04 |
+| Similar | 천천히얘기해줄래 | 81.03 | 12.35 |
+
+Median summed engine time per process fell from 2,016.49 to 505.65 ms
+(3.99×). Median peak process RSS fell from 4,162 to 4,027 MiB. Startup
+through loading, estimated from time to the first profile line minus the
+first query time, ranged from 1.09–1.16 s before and 0.85–1.19 s after.
+The host file cache was not flushed. The slowest test remains a low-overlap
+query, where weak bounds still admit millions of messages.

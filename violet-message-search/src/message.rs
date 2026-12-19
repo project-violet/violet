@@ -10,8 +10,7 @@ use std::time::{Duration, Instant};
 
 use itertools::Itertools;
 use rayon::iter::{
-    IndexedParallelIterator, IntoParallelIterator, IntoParallelRefIterator,
-    IntoParallelRefMutIterator, ParallelIterator,
+    IndexedParallelIterator, IntoParallelIterator, IntoParallelRefIterator, ParallelIterator,
 };
 use rayon::slice::ParallelSlice;
 use serde::Serialize;
@@ -31,8 +30,10 @@ struct MessageStore {
     messages: Vec<MessageMeta>,
     message_bytes: Vec<u8>,
     overlapping_offsets: bool,
-    signatures: Vec<u64>,
-    by_article: HashMap<u32, Vec<MessageIndex>>,
+    shards: Vec<prefilter::Shard>,
+    #[cfg(feature = "raw")]
+    raw_ranges: Vec<TextRange>,
+    by_article: HashMap<u32, ArticleRows>,
 }
 
 #[derive(Default)]
@@ -48,12 +49,50 @@ struct SearchStats {
 
 type MessageIndex = u32;
 
+// Most articles occupy a single run. Only materialize individual indexes
+// if an article appears again after a gap, including across input files.
+enum ArticleRows {
+    Run(std::ops::Range<usize>),
+    Scattered(Vec<MessageIndex>),
+}
+
+impl ArticleRows {
+    fn len(&self) -> usize {
+        match self {
+            Self::Run(run) => run.len(),
+            Self::Scattered(ids) => ids.len(),
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = MessageIndex> + '_ {
+        match self {
+            Self::Run(run) => itertools::Either::Left(run.clone().map(|i| i as MessageIndex)),
+            Self::Scattered(ids) => itertools::Either::Right(ids.iter().copied()),
+        }
+    }
+
+    fn append(&mut self, run: std::ops::Range<usize>) {
+        if let Self::Run(previous) = self {
+            if previous.end == run.start {
+                previous.end = run.end;
+                return;
+            }
+            *self = Self::Scattered(self.iter().collect());
+        }
+        if let Self::Scattered(ids) = self {
+            ids.extend(run.map(|i| i as MessageIndex));
+        }
+    }
+}
+
 const FLAT_MAGIC: &[u8; 8] = b"FSCMMSG1";
 const FLAT_VERSION: u32 = 1;
 const FLAT_FLAG_RAW: u32 = 1;
 const FLAT_RECORD_LEN: usize = 52;
 
+// Keep a 64-bit arena offset without padding every resident range to 16 bytes.
 #[derive(Clone, Copy, Default)]
+#[repr(C, packed(4))]
 struct TextRange {
     offset: u64,
     len: u32,
@@ -64,10 +103,6 @@ struct MessageMeta {
     article_id: u32,
     page: u32,
     message: TextRange,
-
-    #[cfg(feature = "raw")]
-    // FSCM uses length zero for absent OCR, so no Option tag is needed.
-    raw: TextRange,
 
     correct: f32,
     rects: [f32; 4],
@@ -100,31 +135,11 @@ struct FlatRecord {
 #[allow(dead_code)]
 #[derive(Default)]
 pub struct FlatMessageWriter {
-    messages: Vec<MessageMeta>,
+    messages: Vec<FlatRecord>,
     message_bytes: Vec<u8>,
 }
 
 impl FlatRecord {
-    #[allow(dead_code)]
-    fn from_meta(meta: MessageMeta) -> Self {
-        Self {
-            article_id: meta.article_id,
-            page: meta.page,
-            message_offset: meta.message.offset,
-            message_len: meta.message.len,
-            #[cfg(feature = "raw")]
-            raw_offset: meta.raw.offset,
-            #[cfg(not(feature = "raw"))]
-            raw_offset: 0,
-            #[cfg(feature = "raw")]
-            raw_len: meta.raw.len,
-            #[cfg(not(feature = "raw"))]
-            raw_len: 0,
-            correct: meta.correct,
-            rects: meta.rects,
-        }
-    }
-
     fn read_from<R: Read>(reader: &mut R) -> io::Result<Self> {
         let mut bytes = [0; FLAT_RECORD_LEN];
         reader.read_exact(&mut bytes)?;
@@ -184,12 +199,17 @@ impl FlatMessageWriter {
         let message_range = self.push_text(&message.message);
         #[cfg(feature = "raw")]
         let raw_range = message.raw.as_deref().map(|raw| self.push_text(raw));
-        self.messages.push(MessageMeta {
+        #[cfg(feature = "raw")]
+        let raw = raw_range.unwrap_or_default();
+        #[cfg(not(feature = "raw"))]
+        let raw = TextRange::default();
+        self.messages.push(FlatRecord {
             article_id: message.article_id,
             page: message.page,
-            message: message_range,
-            #[cfg(feature = "raw")]
-            raw: raw_range.unwrap_or_default(),
+            message_offset: message_range.offset,
+            message_len: message_range.len,
+            raw_offset: raw.offset,
+            raw_len: raw.len,
             correct: message.correct,
             rects: message.rects,
         });
@@ -202,7 +222,7 @@ impl FlatMessageWriter {
         write_u64(writer, self.messages.len() as u64)?;
         write_u64(writer, self.message_bytes.len() as u64)?;
         for meta in &self.messages {
-            FlatRecord::from_meta(*meta).write_to(writer)?;
+            meta.write_to(writer)?;
         }
         writer.write_all(&self.message_bytes)?;
         Ok(())
@@ -213,10 +233,10 @@ impl FlatMessageWriter {
         self.message_bytes.extend_from_slice(&other.message_bytes);
         self.messages.reserve(other.messages.len());
         for mut message in other.messages {
-            message.message.offset += byte_base;
+            message.message_offset += byte_base;
             #[cfg(feature = "raw")]
-            if message.raw.len != 0 {
-                message.raw.offset += byte_base;
+            if message.raw_len != 0 {
+                message.raw_offset += byte_base;
             }
             self.messages.push(message);
         }
@@ -225,7 +245,7 @@ impl FlatMessageWriter {
     fn flags(&self) -> u32 {
         #[cfg(feature = "raw")]
         {
-            if self.messages.iter().any(|message| message.raw.len != 0) {
+            if self.messages.iter().any(|message| message.raw_len != 0) {
                 return FLAT_FLAG_RAW;
             }
         }
@@ -428,7 +448,10 @@ impl TopScoredMessages {
         // top-k, and therefore cannot enter the final merged top-k.
         self.heap
             .peek()
-            .map(|message| message.0.score)
+            // The ratio scorer compares normalized scores against cutoff / 100.
+            // A round trip through percent can round up, losing candidates
+            // tied on score that win by OCR confidence or file order.
+            .map(|message| message.0.score.next_down().max(0.0))
             .unwrap_or(0.0)
     }
 
@@ -462,37 +485,34 @@ impl TopScoredMessages {
 }
 
 impl MessageStore {
+    fn index_articles(&mut self, base: usize) {
+        let mut start = base;
+        for rows in self.messages[base..].chunk_by(|a, b| a.article_id == b.article_id) {
+            let run = start..start + rows.len();
+            self.by_article
+                .entry(rows[0].article_id)
+                .and_modify(|list| list.append(run.clone()))
+                .or_insert(ArticleRows::Run(run));
+            start += rows.len();
+        }
+    }
+
     #[cfg(test)]
     fn from_messages(messages: Vec<Message>) -> Self {
         let mut store = Self::default();
-        store.extend(messages);
+        store.add_test_file(&messages);
         store
     }
 
     #[cfg(test)]
-    fn extend(&mut self, messages: Vec<Message>) {
-        self.messages.reserve(messages.len());
-        self.message_bytes
-            .reserve(messages.iter().map(Message::text_len).sum());
+    fn add_test_file(&mut self, messages: &[Message]) {
+        let mut writer = FlatMessageWriter::default();
         for message in messages {
-            let index = MessageIndex::try_from(self.messages.len()).expect("too many messages");
-            self.by_article
-                .entry(message.article_id)
-                .or_default()
-                .push(index);
-            let message_range = self.push_text(&message.message);
-            #[cfg(feature = "raw")]
-            let raw_range = message.raw.as_deref().map(|raw| self.push_text(raw));
-            self.messages.push(MessageMeta {
-                article_id: message.article_id,
-                page: message.page,
-                message: message_range,
-                #[cfg(feature = "raw")]
-                raw: raw_range.unwrap_or_default(),
-                correct: message.correct,
-                rects: message.rects,
-            });
+            writer.push(message);
         }
+        let mut bytes = Vec::new();
+        writer.write_to(&mut bytes).unwrap();
+        self.extend_from_flat_reader(bytes.as_slice()).unwrap();
     }
 
     fn extend_from_flat_reader<R: Read>(&mut self, reader: R) -> io::Result<()> {
@@ -531,6 +551,10 @@ impl MessageStore {
 
         let byte_base = u64::try_from(self.message_bytes.len())
             .map_err(|_| invalid_data("message arena too large"))?;
+        let base = self.messages.len();
+        if message_count as u64 > u64::from(MessageIndex::MAX) + 1 - base as u64 {
+            return Err(invalid_data("too many message indexes"));
+        }
         self.messages.reserve(message_count);
         self.message_bytes.reserve(message_bytes_len);
 
@@ -540,24 +564,27 @@ impl MessageStore {
             record.validate(message_bytes_len as u64)?;
             self.overlapping_offsets |= record.message_offset < previous_end;
             previous_end = record.message_offset + u64::from(record.message_len);
-            let index = MessageIndex::try_from(self.messages.len()).map_err(|_| {
-                io::Error::new(io::ErrorKind::InvalidData, "too many message indexes")
-            })?;
-            self.by_article
-                .entry(record.article_id)
-                .or_default()
-                .push(index);
+            // Old keyboard-only corpora do not need a raw column. Backfill
+            // only when an incoming file actually has original OCR bytes.
+            #[cfg(feature = "raw")]
+            if record.raw_len != 0 {
+                if self.raw_ranges.capacity() <= self.messages.len() {
+                    self.raw_ranges
+                        .reserve_exact(base + message_count - self.raw_ranges.len());
+                }
+                self.raw_ranges
+                    .resize(self.messages.len(), TextRange::default());
+                self.raw_ranges.push(TextRange {
+                    offset: byte_base + record.raw_offset,
+                    len: record.raw_len,
+                });
+            }
             self.messages.push(MessageMeta {
                 article_id: record.article_id,
                 page: record.page,
                 message: TextRange {
                     offset: byte_base + record.message_offset,
                     len: record.message_len,
-                },
-                #[cfg(feature = "raw")]
-                raw: TextRange {
-                    offset: byte_base + record.raw_offset,
-                    len: record.raw_len,
                 },
                 correct: record.correct,
                 rects: record.rects,
@@ -567,25 +594,13 @@ impl MessageStore {
         let start = self.message_bytes.len();
         self.message_bytes.resize(start + message_bytes_len, 0);
         reader.read_exact(&mut self.message_bytes[start..])?;
-        let bytes = &self.message_bytes;
-        let start_index = self.signatures.len();
-        self.signatures.resize(start_index + message_count, 0);
-        self.messages[self.messages.len() - message_count..]
-            .par_iter()
-            .zip(self.signatures[start_index..].par_iter_mut())
-            .for_each(|(meta, sig)| {
-                let begin = meta.message.offset as usize;
-                *sig = prefilter::signature(&bytes[begin..begin + meta.message.len as usize]);
-            });
+        self.index_articles(base);
+        self.shards.extend(prefilter::build(
+            &self.messages[base..],
+            &self.message_bytes,
+            base,
+        ));
         Ok(())
-    }
-
-    #[cfg(test)]
-    fn push_text(&mut self, text: &str) -> TextRange {
-        let offset = u64::try_from(self.message_bytes.len()).expect("message arena too large");
-        let len = u32::try_from(text.len()).expect("message text too large");
-        self.message_bytes.extend_from_slice(text.as_bytes());
-        TextRange { offset, len }
     }
 
     fn message_at(&self, index: usize) -> StoredMessage<'_> {
@@ -595,7 +610,11 @@ impl MessageStore {
             page: meta.page,
             message: self.text(meta.message),
             #[cfg(feature = "raw")]
-            raw: (meta.raw.len != 0).then(|| self.text(meta.raw)),
+            raw: self
+                .raw_ranges
+                .get(index)
+                .filter(|r| r.len != 0)
+                .map(|r| self.text(*r)),
             correct: meta.correct,
             rects: meta.rects,
         }
@@ -635,21 +654,6 @@ pub struct Message {
 
     #[serde(rename = "Rectangle")]
     pub rects: [f32; 4],
-}
-
-impl Message {
-    #[cfg(test)]
-    fn text_len(&self) -> usize {
-        let len = self.message.len();
-        #[cfg(feature = "raw")]
-        {
-            len + self.raw.as_ref().map_or(0, String::len)
-        }
-        #[cfg(not(feature = "raw"))]
-        {
-            len
-        }
-    }
 }
 
 #[derive(Serialize, Clone)]
@@ -766,22 +770,7 @@ pub fn search_similar_many(ids: &[u32], query: &str, take: usize) -> Vec<Message
 
 /// Inclusive article bounds. Restrict candidates before scoring and top-k selection.
 pub fn search_similar_range(min: u32, max: u32, query: &str, take: usize) -> Vec<MessageResult> {
-    if min > max {
-        return vec![];
-    }
-    let converted = convert_query(query);
-    let scope = format!("range={min}..={max}");
-    search_with_profile(
-        "similar-range",
-        search_cache_key("similar-range", &scope, &converted, take),
-        query,
-        &converted,
-        scope,
-        move |store| candidate_indices_range(min, max, store),
-        CachedRatio::from(&converted),
-        |_| true,
-        take,
-    )
+    search_range(min, max, query, take, "similar-range", CachedRatio::from)
 }
 
 pub fn search_partial_contains_range(
@@ -790,37 +779,59 @@ pub fn search_partial_contains_range(
     query: &str,
     take: usize,
 ) -> Vec<MessageResult> {
+    search_range(
+        min,
+        max,
+        query,
+        take,
+        "contains-range",
+        CachedPartialRatio::from,
+    )
+}
+
+fn search_range<S: SimilarityMethod>(
+    min: u32,
+    max: u32,
+    query: &str,
+    take: usize,
+    label: &'static str,
+    compile: impl FnOnce(&str) -> S,
+) -> Vec<MessageResult> {
     if min > max {
         return vec![];
     }
     let converted = convert_query(query);
+    let converted = converted.as_str();
     let query_len = converted.len();
     let scope = format!("range={min}..={max}");
     search_with_profile_inner(
-        "contains-range",
-        search_cache_key("contains-range", &scope, &converted, take),
+        label,
+        search_cache_key(label, &scope, converted, take),
         query,
-        &converted,
+        converted,
         scope,
         take,
         || {
             let start = Instant::now();
             let store = MESSAGES.read().unwrap();
-            let scorer = CachedPartialRatio::from(&converted);
+            let scorer = compile(converted);
+            let min_len = scorer.substring().map_or(0, str::len);
             // For broad ranges it costs more to expand millions of indices
-            // than to test the article ID only at actual substring hits.
+            // than to test the article ID only on surviving candidates.
             let count: usize = store
                 .by_article
                 .iter()
                 .filter(|(id, _)| (min..=max).contains(*id))
                 .map(|(_, list)| list.len())
                 .sum();
-            if query_len >= 4 && !store.overlapping_offsets && count > store.messages.len() / 4 {
+            if ((2..=64).contains(&query_len) || (min_len > 64 && !store.overlapping_offsets))
+                && count > store.messages.len() / 4
+            {
                 let elapsed = start.elapsed();
                 let (rows, mut stats) = search_all(
                     &store,
                     scorer,
-                    |m| (min..=max).contains(&m.article_id) && m.message.len() >= query_len,
+                    |m| (min..=max).contains(&m.article_id) && m.message.len() >= min_len,
                     take,
                 );
                 stats.candidates = count;
@@ -832,7 +843,7 @@ pub fn search_partial_contains_range(
                     &store,
                     &indices,
                     scorer,
-                    |m| m.message.len() >= query_len,
+                    |m| m.message.len() >= min_len,
                     take,
                 );
                 (rows, stats, elapsed)
@@ -848,14 +859,14 @@ fn candidate_indices_range(min: u32, max: u32, store: &MessageStore) -> Vec<Mess
         .by_article
         .iter()
         .filter(|(id, _)| min <= **id && **id <= max)
-        .map(|(_, indices)| indices.as_slice())
+        .map(|(_, rows)| (rows.iter().next().unwrap(), rows))
         .collect();
-    lists.sort_unstable_by_key(|list| list[0]);
-    let mut indices = Vec::with_capacity(lists.iter().map(|list| list.len()).sum());
+    lists.sort_unstable_by_key(|(first, _)| *first);
+    let mut indices = Vec::with_capacity(lists.iter().map(|(_, list)| list.len()).sum());
     let mut interleaved = false;
-    for list in lists {
-        interleaved |= indices.last().is_some_and(|last| *last > list[0]);
-        indices.extend_from_slice(list);
+    for (first, list) in lists {
+        interleaved |= indices.last().is_some_and(|last| *last > first);
+        indices.extend(list.iter());
     }
     // Multiple input files can contain the same article.
     if interleaved {
@@ -933,13 +944,18 @@ fn search_cache_key(operation: &str, scope: &str, converted_query: &str, take: u
 }
 
 fn candidate_indices(id: u32, store: &MessageStore) -> Vec<MessageIndex> {
-    store.by_article.get(&id).cloned().unwrap_or_default()
+    store
+        .by_article
+        .get(&id)
+        .into_iter()
+        .flat_map(ArticleRows::iter)
+        .collect()
 }
 
 fn candidate_indices_many(ids: &[u32], store: &MessageStore) -> Vec<MessageIndex> {
     ids.iter()
         .filter_map(|id| store.by_article.get(id))
-        .flat_map(|messages| messages.iter().copied())
+        .flat_map(ArticleRows::iter)
         .collect()
 }
 
@@ -1086,8 +1102,17 @@ fn search(
         ),
     };
     let score_start = Instant::now();
-    let top_results = if scorer.exact_matches_dominate_fuzzy() {
-        let exact_results = match scorer.substring() {
+    let indexed =
+        |q: &&str| subset.is_none() && (2..=64).contains(&q.len()) && !store.shards.is_empty();
+    let top_results = if take == 0 {
+        TopScoredMessages::new(0)
+    } else if scorer.exact_matches_dominate_fuzzy() {
+        let substring = scorer.substring();
+        let query = substring.filter(indexed);
+        let exact_results = match substring {
+            Some(q) if query.is_some() => {
+                prefilter::collect(store, q, &scorer, &filter, take, prefilter::Mode::Exact)
+            }
             Some(query) if subset.is_none() && !store.overlapping_offsets && query.len() >= 4 => {
                 collect_arena_matches(store, query, &filter, take)
             }
@@ -1096,24 +1121,24 @@ fn search(
         if exact_results.len() >= take {
             exact_results
         } else {
-            // A speculative cutoff must never reduce recall. If the pass
-            // underfills top-k, discard it and search with the normal cutoff.
-            let fast = scorer
-                .substring()
-                .filter(|q| {
-                    subset.is_none()
-                        && (5..=64).contains(&q.len())
-                        && store.signatures.len() == store.messages.len()
-                        && prefilter::worthwhile(q)
-                })
-                .map(|q| prefilter::collect(store, q, &scorer, &filter, take));
-            let fuzzy = fast
-                .filter(|hits| hits.len() + exact_results.len() >= take)
-                .unwrap_or_else(|| {
-                    collect_fuzzy_results(store, make_iter(), &scorer, &filter, take, true)
-                });
+            let remaining = take - exact_results.len();
+            let fuzzy = match query {
+                Some(q) => prefilter::collect(
+                    store,
+                    q,
+                    &scorer,
+                    &filter,
+                    remaining,
+                    prefilter::Mode::Partial,
+                ),
+                None => {
+                    collect_fuzzy_results(store, make_iter(), &scorer, &filter, remaining, true)
+                }
+            };
             exact_results.merge(fuzzy)
         }
+    } else if let Some(query) = scorer.full_query().filter(indexed) {
+        prefilter::collect(store, query, &scorer, &filter, take, prefilter::Mode::Full)
     } else {
         collect_fuzzy_results(store, make_iter(), &scorer, &filter, take, false)
     };
@@ -1383,8 +1408,8 @@ pub fn search_article(id: u32) -> Vec<MessageResult> {
         .by_article
         .get(&id)
         .into_iter()
-        .flatten()
-        .map(|&index| {
+        .flat_map(ArticleRows::iter)
+        .map(|index| {
             let message = store.message_at(index as usize);
             (&message).into()
         })
@@ -1409,7 +1434,7 @@ fn article_candidate_count(id: u32) -> usize {
         .unwrap()
         .by_article
         .get(&id)
-        .map_or(0, Vec::len)
+        .map_or(0, ArticleRows::len)
 }
 
 #[cfg(test)]
@@ -1469,9 +1494,130 @@ mod tests {
     }
 
     #[test]
-    fn speculative_search_matches_scoped_scan_including_underfilled_pass() {
+    fn cutoff_keeps_confidence_ties_after_percent_round_trip() {
+        let scorer = CachedRatio::from("abcdefghi");
+        let score = scorer.similarity("abcdefgxx", 0.0);
+        let mut top = TopScoredMessages::new(1);
+        top.push_fuzzy(0, 0.8, score);
+        top.push_fuzzy(1, 0.9, scorer.similarity("abcdefgyy", top.score_cutoff()));
+        assert_eq!(top.into_sorted_vec()[0].index, 1);
+    }
+
+    #[test]
+    fn indexed_search_matches_unpruned_scores_and_order() {
+        let mut seed = 17u32;
+        let mut word = |len: usize| -> String {
+            (0..len)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    b"aaAbbc12xz"[(seed >> 16) as usize % 10] as char
+                })
+                .collect()
+        };
+        let mut store = MessageStore::default();
+        for file in 0..2 {
+            let messages: Vec<_> = (0..1071)
+                .map(|i| {
+                    let mut m = test_message(i % 19, &word((i % 79) as usize));
+                    m.page = file * 1071 + i;
+                    m.correct = [0.2, 0.5, 1.0, 1.1][i as usize % 4];
+                    m
+                })
+                .collect();
+            store.add_test_file(&messages);
+        }
+        for n in [2, 3, 5, 9, 13, 16, 24, 31, 47, 63, 64, 65] {
+            let q = word(n);
+            for take in [0, 1, 27, 2500] {
+                for partial in [true, false] {
+                    let filter = |m: &StoredMessage<'_>| {
+                        m.article_id % 3 != 1 && (!partial || m.message.len() >= n)
+                    };
+                    let ratio = CachedRatio::from(&q);
+                    let contains = CachedPartialRatio::from(&q);
+                    let scorer: &dyn SimilarityMethod = if partial { &contains } else { &ratio };
+                    let mut expected = Vec::new();
+                    for index in 0..store.messages.len() {
+                        let m = store.message_at(index);
+                        if filter(&m) {
+                            expected.push(test_scored_message(
+                                index,
+                                m.correct,
+                                scorer.similarity(m.message, 0.0),
+                            ));
+                        }
+                    }
+                    expected.sort_by(scored_message_order);
+                    expected.truncate(take);
+                    let (got, _) = if partial {
+                        search_all(&store, contains, filter, take)
+                    } else {
+                        search_all(&store, ratio, filter, take)
+                    };
+                    assert_eq!(got.len(), expected.len(), "{n} {take} {partial}");
+                    for (row, hit) in got.iter().zip(expected) {
+                        assert_eq!(
+                            (row.page, row.score),
+                            (hit.index as u32, hit.score),
+                            "{n} {take} {partial}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shard_tail_and_disjoint_article_runs_keep_file_order() {
+        let mut messages = vec![test_message(1, "xx"); 65539];
+        for i in [0, 63, 64, 65535, 65536, 65538] {
+            messages[i] = test_message(2, "ab");
+            messages[i].page = i as u32;
+        }
+        let mut store = MessageStore::from_messages(messages);
+        store.add_test_file(&[
+            test_message(2, "ab"),
+            test_message(1, "xx"),
+            test_message(2, "ab"),
+        ]);
+        assert_eq!(
+            candidate_indices(2, &store),
+            vec![0, 63, 64, 65535, 65536, 65538, 65539, 65541]
+        );
+        let (got, _) = search_all(
+            &store,
+            CachedPartialRatio::from("ab"),
+            |m| m.article_id == 2,
+            5,
+        );
+        assert_eq!(
+            got.iter().map(|m| m.page).collect_vec(),
+            vec![0, 63, 64, 65535, 65536]
+        );
+    }
+
+    #[cfg(feature = "raw")]
+    #[test]
+    fn mixed_files_keep_optional_ocr_aligned() {
+        let plain = test_message(1, "abc");
+        let mut raw = plain.clone();
+        raw.raw = Some("원문".into());
+        let mut store = MessageStore::from_messages(vec![plain.clone()]);
+        assert!(store.raw_ranges.is_empty());
+        store.add_test_file(&[plain.clone(), raw.clone(), plain.clone()]);
+        store.add_test_file(&[plain, raw]);
+        for i in 0..6 {
+            assert_eq!(
+                store.message_at(i).raw,
+                matches!(i, 2 | 5).then_some("원문")
+            );
+        }
+    }
+
+    #[test]
+    fn indexed_search_matches_scoped_scan_including_underfilled_pass() {
         let query = "abcdefghijklm";
-        assert!(prefilter::worthwhile(query));
+
         let mut writer = FlatMessageWriter::default();
         for i in 0..4101 {
             let text = match i {
@@ -1603,8 +1749,8 @@ mod tests {
         assert_eq!(store.message_at(0).message, "first");
         assert_eq!(store.message_at(1).message, "second");
         assert_eq!(store.message_at(2).message, "third");
-        assert_eq!(store.by_article.get(&10).unwrap(), &vec![0, 1]);
-        assert_eq!(store.by_article.get(&20).unwrap(), &vec![2]);
+        assert_eq!(candidate_indices(10, &store), vec![0, 1]);
+        assert_eq!(candidate_indices(20, &store), vec![2]);
     }
 
     #[test]
@@ -1626,8 +1772,8 @@ mod tests {
 
         assert_eq!(store.message_at(0).message, "first");
         assert_eq!(store.message_at(1).message, "second");
-        assert_eq!(store.by_article.get(&10).unwrap(), &vec![0]);
-        assert_eq!(store.by_article.get(&20).unwrap(), &vec![1]);
+        assert_eq!(candidate_indices(10, &store), vec![0]);
+        assert_eq!(candidate_indices(20, &store), vec![1]);
     }
 
     #[test]

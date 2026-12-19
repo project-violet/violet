@@ -112,10 +112,16 @@ and search keys are not modified.
 
 Cargo uses stable Rust for both similarity scorers. Neither Cargo nor the
 Docker image needs RapidFuzz, CMake, bindgen, or a C++ compiler. The HTTP API
-and FSCM layout are unchanged. The resident server builds a 64-bit signature
-per message at load time. With `raw` enabled this replaces the space formerly
-used by the optional OCR range tag on 64-bit systems. Without `raw`, allow
-eight extra bytes per record. Mobile mode skips this index.
+and FSCM layout are unchanged. The resident server indexes byte and bigram
+presence by message length for converted queries of 2–64 bytes. It can use
+the same index for broad ID ranges. Mobile mode keeps its bounded scan.
+
+Resident memory depends on the length distribution and whether original
+OCR text is present. With `raw` and 46.3 million keyboard-only messages,
+the extended benchmark peaked at about 3.93 GiB. Files with stored OCR
+also use a column of 12-byte ranges and the original text bytes. See the
+[resident benchmark](OPTIMIZATION_NOTES.md#resident-bitmap-index) for
+the workload and comparison with the previous index.
 
 The optional reference test is the only consumer of the old C++ wrapper.
 Run it from this directory with a C++17 compiler and the pinned submodule
