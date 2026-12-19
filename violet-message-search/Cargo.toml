@@ -16,6 +16,7 @@ rayon = "1.10.0"
 simd-json = "0.13.10"
 structopt = "0.3.26"
 libc = "0.2"
+memchr = "2"
 
 [build-dependencies]
 bindgen = "0.69.4"

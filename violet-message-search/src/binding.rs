@@ -13,6 +13,10 @@ pub trait SimilarityMethod: Sync {
         None
     }
 
+    fn substring(&self) -> Option<&str> {
+        None
+    }
+
     fn exact_matches_dominate_fuzzy(&self) -> bool {
         false
     }
@@ -62,6 +66,7 @@ impl SimilarityMethod for CachedRatio {
 pub struct CachedPartialRatio {
     scorer: *mut binding_CachedPartialRatioBinding,
     query: String,
+    masks: [u64; 256],
 }
 
 unsafe impl Sync for CachedPartialRatio {}
@@ -76,7 +81,12 @@ impl CachedPartialRatio {
     pub fn from(query: &str) -> Self {
         let c_query = CString::new(query).unwrap();
         let scorer = unsafe { binding_create_partial(c_query.as_ptr()) };
+        let mut masks = [0; 256];
+        for (i, byte) in query.bytes().take(64).enumerate() {
+            masks[byte as usize] |= 1u64 << i;
+        }
         Self {
+            masks,
             scorer,
             query: query.to_string(),
         }
@@ -84,6 +94,10 @@ impl CachedPartialRatio {
 }
 
 impl SimilarityMethod for CachedPartialRatio {
+    fn substring(&self) -> Option<&str> {
+        Some(&self.query)
+    }
+
     fn exact_matches_dominate_fuzzy(&self) -> bool {
         true
     }
@@ -97,6 +111,33 @@ impl SimilarityMethod for CachedPartialRatio {
     }
 
     fn similarity(&self, message: &str, score_cutoff: f64) -> f64 {
+        // A partial ratio compares the shorter string to a substring of
+        // the longer one. If the full strings share an LCS of length k,
+        // every such alignment scores at most 200*k/(shorter_len+k).
+        // Keep ties (and a margin for RapidFuzz rounding) for OCR ranking.
+        let len = self.query.len();
+        if score_cutoff > 0.0 && (1..=64).contains(&len) && len <= message.len() {
+            // RapidFuzz only considers windows up to len bytes. Overlap
+            // blocks by len-1 so every alignment lies in at least one block.
+            let mut bytes = message.as_bytes();
+            loop {
+                let block = &bytes[..bytes.len().min(2 * len - 1)];
+                // Bit-parallel LCS: set bits mark increases along the DP row.
+                let mut row = 0u64;
+                for &byte in block {
+                    let x = row | self.masks[byte as usize];
+                    row = x & !x.wrapping_sub((row << 1) | 1);
+                }
+                let k = row.count_ones() as usize;
+                if 200.0 * (k as f64) >= (score_cutoff - 1e-10) * (len + k) as f64 {
+                    break;
+                }
+                if block.len() == bytes.len() {
+                    return 0.0;
+                }
+                bytes = &bytes[len..];
+            }
+        }
         let (message, message_len) = message_parts(message);
         unsafe { binding_similarity_partial(self.scorer, message, message_len, score_cutoff) }
     }
@@ -134,6 +175,37 @@ mod tests {
         let scorer = CachedRatio::from("abcd");
         assert_eq!(scorer.similarity("abcde", 88.0) as usize, 88);
         assert_eq!(scorer.similarity("abcde", 89.0) as usize, 0);
+    }
+
+    #[test]
+    fn partial_cutoff_matches_unpruned_rapidfuzz() {
+        let mut state = 42u32;
+        let mut sample = |len| -> String {
+            (0..len)
+                .map(|_| {
+                    state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                    (b'a' + (state >> 30) as u8) as char
+                })
+                .collect()
+        };
+        for len in [1, 2, 5, 12, 31, 63, 64, 65] {
+            let query = sample(len);
+            let scorer = CachedPartialRatio::from(&query);
+            for n in 0..=3 * len {
+                let text = sample(n);
+                let (ptr, size) = super::message_parts(&text);
+                for cutoff in [50.0, 80.0, 99.0, scorer.similarity(&text, 0.0)] {
+                    let reference = unsafe {
+                        super::binding_similarity_partial(scorer.scorer, ptr, size, cutoff)
+                    };
+                    assert_eq!(
+                        scorer.similarity(&text, cutoff),
+                        reference,
+                        "{len} {n} {cutoff}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

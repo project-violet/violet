@@ -375,3 +375,44 @@ skip rate is high enough to pay for its own memory and CPU cost. As of the
 experiments above, the remaining safe wins are not obvious; further work likely
 requires either deeper RapidFuzz internals work or a larger indexed search
 design.
+
+## Resident search on the Korean FSCM corpus
+
+Reproduce with a release build and a new process per run. Use `--dump`
+after the file path only when local result inspection is needed. It prints
+the matching dialogue when the raw feature is enabled.
+
+```sh
+FSCM_PROFILE=1 cargo run --release --features raw --example query_bench -- /path/to/merged-0.fscm
+```
+
+The table shows median engine time in milliseconds across three alternating
+runs of each binary on Apple silicon, from baseline `5efbe0e`. Each query
+requested 100 results with a cold result cache. Timings exclude loading,
+JSON encoding and HTTP. The resident corpus had 46,307,303 records. The ID
+range 1,500,000 through 3,500,000 selected 21,643,268 records.
+
+| Scope | Query | Baseline ms | Optimized ms |
+| --- | --- | ---: | ---: |
+| Full | 보고 | 66.1 | 31.3 |
+| Full | 친구 | 54.4 | 8.1 |
+| Full | 다녀왔어 | 46.2 | 5.0 |
+| Full, fuzzy fallback | 보고해줘 | 1000.7 | 136.8 |
+| Full, fuzzy fallback | 돌아오면얘기 | 1316.9 | 565.9 |
+| Full, fuzzy fallback | 제대로들려줘 | 1046.2 | 152.5 |
+| Range | 친구 | 446.4 | 38.6 |
+| Range | 보고 | 441.0 | 32.9 |
+
+- Full substring searches of at least four converted bytes scan blocks of
+  2,048 records. A match must fit inside a single normalized message.
+  Out-of-order or overlapping offsets use the per-record scan.
+- For partial ratios up to 64 query bytes, a bit-parallel longest common
+  subsequence bound skips windows that cannot reach the current cutoff.
+  Longer queries continue through RapidFuzz.
+- Range selection sorts article lists by file position and copies them in
+  order. Interleaved lists still require sorting individual indices.
+
+Candidate counts, exact counts and all returned score and OCR confidence
+pairs matched the baseline. Equal scores and confidence now use file position
+as the final tie break. At a tied cutoff this can change which records appear.
+All three optimized runs returned identical ordered results.

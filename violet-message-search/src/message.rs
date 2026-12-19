@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap};
 use std::env;
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
@@ -9,7 +9,10 @@ use std::sync::{LazyLock, RwLock};
 use std::time::{Duration, Instant};
 
 use itertools::Itertools;
-use rayon::iter::{IntoParallelIterator, IntoParallelRefIterator, ParallelIterator};
+use rayon::iter::{
+    IndexedParallelIterator, IntoParallelIterator, IntoParallelRefIterator, ParallelIterator,
+};
+use rayon::slice::ParallelSlice;
 use serde::Serialize;
 
 use crate::binding::{CachedPartialRatio, CachedRatio, SimilarityMethod};
@@ -25,6 +28,7 @@ static MESSAGES: LazyLock<RwLock<MessageStore>> =
 struct MessageStore {
     messages: Vec<MessageMeta>,
     message_bytes: Vec<u8>,
+    overlapping_offsets: bool,
     by_article: HashMap<u32, Vec<MessageIndex>>,
 }
 
@@ -526,9 +530,12 @@ impl MessageStore {
         self.messages.reserve(message_count);
         self.message_bytes.reserve(message_bytes_len);
 
+        let mut previous_end = 0;
         for _ in 0..message_count {
             let record = FlatRecord::read_from(&mut reader)?;
             record.validate(message_bytes_len as u64)?;
+            self.overlapping_offsets |= record.message_offset < previous_end;
+            previous_end = record.message_offset + u64::from(record.message_len);
             let index = MessageIndex::try_from(self.messages.len()).map_err(|_| {
                 io::Error::new(io::ErrorKind::InvalidData, "too many message indexes")
             })?;
@@ -727,7 +734,6 @@ pub fn search_similar_many(ids: &[u32], query: &str, take: usize) -> Vec<Message
     if ids.is_empty() {
         return vec![];
     }
-    let id_set: HashSet<_> = ids.iter().copied().collect();
     let id_key = article_ids_cache_key(&ids);
     let converted_query = convert_query(query);
     let scope = format!("ids={}", ids.len());
@@ -739,7 +745,7 @@ pub fn search_similar_many(ids: &[u32], query: &str, take: usize) -> Vec<Message
         scope,
         move |store| candidate_indices_many(&ids, store),
         CachedRatio::from(&converted_query),
-        move |message| id_set.contains(&message.article_id),
+        |_| true,
         take,
     )
 }
@@ -790,13 +796,26 @@ pub fn search_partial_contains_range(
 }
 
 fn candidate_indices_range(min: u32, max: u32, store: &MessageStore) -> Vec<MessageIndex> {
-    store
+    // Each article list is already in file order. Sort the lists rather
+    // than millions of individual indices for the usual grouped FSCM layout.
+    let mut lists: Vec<_> = store
         .by_article
         .iter()
         .filter(|(id, _)| min <= **id && **id <= max)
-        .flat_map(|(_, indices)| indices.iter().copied())
-        .sorted()
-        .collect()
+        .map(|(_, indices)| indices.as_slice())
+        .collect();
+    lists.sort_unstable_by_key(|list| list[0]);
+    let mut indices = Vec::with_capacity(lists.iter().map(|list| list.len()).sum());
+    let mut interleaved = false;
+    for list in lists {
+        interleaved |= indices.last().is_some_and(|last| *last > list[0]);
+        indices.extend_from_slice(list);
+    }
+    // Multiple input files can contain the same article.
+    if interleaved {
+        indices.sort_unstable();
+    }
+    indices
 }
 
 pub fn search_partial_contains(id: Option<u32>, query: &str, take: usize) -> Vec<MessageResult> {
@@ -832,7 +851,6 @@ pub fn search_partial_contains_many(ids: &[u32], query: &str, take: usize) -> Ve
     if ids.is_empty() {
         return vec![];
     }
-    let id_set: HashSet<_> = ids.iter().copied().collect();
     let id_key = article_ids_cache_key(&ids);
     let converted_query = convert_query(query);
     let converted_query_len = converted_query.len();
@@ -845,9 +863,7 @@ pub fn search_partial_contains_many(ids: &[u32], query: &str, take: usize) -> Ve
         scope,
         move |store| candidate_indices_many(&ids, store),
         CachedPartialRatio::from(&converted_query),
-        move |message| {
-            id_set.contains(&message.article_id) && converted_query_len <= message.message.len()
-        },
+        move |message| converted_query_len <= message.message.len(),
         take,
     )
 }
@@ -995,18 +1011,7 @@ fn search_all(
     filter: impl for<'m> Fn(&StoredMessage<'m>) -> bool + Sync + Send,
     take: usize,
 ) -> (Vec<MessageResult>, SearchStats) {
-    search(
-        store.messages.len(),
-        || {
-            (0..store.messages.len())
-                .into_par_iter()
-                .map(|index| index as MessageIndex)
-        },
-        store,
-        scorer,
-        filter,
-        take,
-    )
+    search(None, store, scorer, filter, take)
 }
 
 fn search_indices(
@@ -1016,33 +1021,32 @@ fn search_indices(
     filter: impl for<'m> Fn(&StoredMessage<'m>) -> bool + Sync + Send,
     take: usize,
 ) -> (Vec<MessageResult>, SearchStats) {
-    search(
-        candidates.len(),
-        || candidates.par_iter().copied(),
-        store,
-        scorer,
-        filter,
-        take,
-    )
+    search(Some(candidates), store, scorer, filter, take)
 }
 
-fn search<'a, S, F, I, MakeIter>(
-    candidates_len: usize,
-    make_iter: MakeIter,
-    store: &'a MessageStore,
-    scorer: S,
-    filter: F,
+fn search(
+    subset: Option<&[MessageIndex]>,
+    store: &MessageStore,
+    scorer: impl SimilarityMethod,
+    filter: impl for<'m> Fn(&StoredMessage<'m>) -> bool + Sync + Send,
     take: usize,
-) -> (Vec<MessageResult>, SearchStats)
-where
-    S: SimilarityMethod,
-    F: for<'m> Fn(&StoredMessage<'m>) -> bool + Sync + Send,
-    I: ParallelIterator<Item = MessageIndex>,
-    MakeIter: Fn() -> I,
-{
+) -> (Vec<MessageResult>, SearchStats) {
+    let make_iter = || match subset {
+        Some(indices) => rayon::iter::Either::Left(indices.par_iter().copied()),
+        None => rayon::iter::Either::Right(
+            (0..store.messages.len())
+                .into_par_iter()
+                .map(|i| i as MessageIndex),
+        ),
+    };
     let score_start = Instant::now();
     let top_results = if scorer.exact_matches_dominate_fuzzy() {
-        let exact_results = collect_exact_results(store, make_iter(), &scorer, &filter, take);
+        let exact_results = match scorer.substring() {
+            Some(query) if subset.is_none() && !store.overlapping_offsets && query.len() >= 4 => {
+                collect_arena_matches(store, query, &filter, take)
+            }
+            _ => collect_exact_results(store, make_iter(), &scorer, &filter, take),
+        };
         if exact_results.len() >= take {
             exact_results
         } else {
@@ -1083,7 +1087,7 @@ where
     (
         results,
         SearchStats {
-            candidates: candidates_len,
+            candidates: subset.map_or(store.messages.len(), <[_]>::len),
             scored: scored_len,
             exact_scored,
             fuzzy_scored,
@@ -1092,6 +1096,49 @@ where
             take_elapsed,
         },
     )
+}
+
+// Search many messages per substring scan. Each block starts and ends on a
+// message boundary. Raw OCR bytes and cross-message matches must not count.
+fn collect_arena_matches(
+    store: &MessageStore,
+    query: &str,
+    filter: impl for<'m> Fn(&StoredMessage<'m>) -> bool + Sync,
+    take: usize,
+) -> TopScoredMessages {
+    const BLOCK: usize = 2048;
+    let finder = memchr::memmem::Finder::new(query);
+    store
+        .messages
+        .par_chunks(BLOCK)
+        .enumerate()
+        .fold(
+            || TopScoredMessages::new(take),
+            |mut hits, (block, records)| {
+                let last = records.last().unwrap().message;
+                let end = last.offset as usize + last.len as usize;
+                let mut pos = records[0].message.offset as usize;
+                while let Some(delta) = finder.find(&store.message_bytes[pos..end]) {
+                    let start = pos + delta;
+                    let local = records.partition_point(|r| r.message.offset as usize <= start) - 1;
+                    let record = &records[local];
+                    let limit = record.message.offset as usize + record.message.len as usize;
+                    if start + query.len() <= limit {
+                        let index = block * BLOCK + local;
+                        if filter(&store.message_at(index)) {
+                            hits.push_exact(index, record.correct, 100.0);
+                        }
+                    }
+                    // A rejected hit may overlap the start of the next record.
+                    let Some(next) = records.get(local + 1) else {
+                        break;
+                    };
+                    pos = next.message.offset as usize;
+                }
+                hits
+            },
+        )
+        .reduce(|| TopScoredMessages::new(take), TopScoredMessages::merge)
 }
 
 fn collect_exact_results<S, F, I>(
@@ -1211,7 +1258,9 @@ fn retain_top_results(results: &mut Vec<ScoredMessage>, take: usize) {
 }
 
 fn scored_message_order(amsg: &ScoredMessage, bmsg: &ScoredMessage) -> Ordering {
+    // Resolve ties independently of parallel partitioning and merge order.
     score_correct_order(amsg.score, amsg.correct, bmsg.score, bmsg.correct)
+        .then_with(|| amsg.index.cmp(&bmsg.index))
 }
 
 fn score_correct_order(ascore: f64, acorrect: f32, bscore: f64, bcorrect: f32) -> Ordering {
@@ -1359,6 +1408,73 @@ mod tests {
         assert_eq!(store.message_bytes, b"firstsecond");
         assert_eq!(store.message_at(0).message, "first");
         assert_eq!(store.message_at(1).message, "second");
+    }
+
+    #[test]
+    fn arena_search_matches_record_scan_across_boundaries_and_ties() {
+        let mut messages = vec![test_message(1, ""); 2047];
+        messages.extend([
+            test_message(1, "aa"),
+            test_message(1, "aa"),
+            test_message(2, "aaaaaa"),
+            test_message(1, "aa"),
+            test_message(1, "aaaa"),
+            test_message(1, "aaaa"),
+            test_message(1, "aa"),
+        ]);
+        #[cfg(feature = "raw")]
+        {
+            messages[0].raw = Some("aaaa".into());
+        }
+        let store = MessageStore::from_messages(messages);
+        let scorer = CachedPartialRatio::from("aaaa");
+        let filter = |m: &StoredMessage<'_>| m.article_id == 1;
+        for take in [1, 10] {
+            let fast = collect_arena_matches(&store, "aaaa", filter, take);
+            let reference = collect_exact_results(
+                &store,
+                (0..store.messages.len() as u32).into_par_iter(),
+                &scorer,
+                &filter,
+                take,
+            );
+            assert_eq!(fast.exact_scored, 2);
+            let indices = |hits: TopScoredMessages| {
+                hits.into_sorted_vec()
+                    .into_iter()
+                    .map(|m| m.index)
+                    .collect_vec()
+            };
+            assert_eq!(indices(fast), indices(reference));
+        }
+    }
+
+    #[test]
+    fn overlapping_records_use_the_individual_scan() {
+        let mut writer = FlatMessageWriter::default();
+        writer.push(&test_message(10, "abcd"));
+        writer.push(&test_message(20, "efgh"));
+        let mut bytes = Vec::new();
+        writer.write_to(&mut bytes).unwrap();
+        // Alias the second record's text to the first in an otherwise valid file.
+        let offset = 32 + FLAT_RECORD_LEN + 8;
+        bytes[offset..offset + 8].copy_from_slice(&0u64.to_le_bytes());
+        let mut store = MessageStore::default();
+        store.extend_from_flat_reader(Cursor::new(bytes)).unwrap();
+        assert!(store.overlapping_offsets);
+        let (rows, stats) = search_all(&store, CachedPartialRatio::from("abcd"), |_| true, 2);
+        assert_eq!(stats.exact_scored, 2);
+        assert_eq!((rows[0].id, rows[1].id), (10, 20));
+    }
+
+    #[test]
+    fn range_keeps_file_order_for_grouped_and_interleaved_articles() {
+        for ids in [[30, 30, 10, 20, 20], [30, 20, 10, 30, 20]] {
+            let store = MessageStore::from_messages(
+                ids.into_iter().map(|id| test_message(id, "a")).collect(),
+            );
+            assert_eq!(candidate_indices_range(20, 30, &store), vec![0, 1, 3, 4]);
+        }
     }
 
     #[test]
