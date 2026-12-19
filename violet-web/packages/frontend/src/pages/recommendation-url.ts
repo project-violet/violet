@@ -3,9 +3,10 @@ import type { RecommendationRequest } from '@violet-web/shared';
 import type { RecommendationView } from '../stores/app-store';
 
 export const MAX_SEEDS = 64;
+const LEGACY_LIMIT = 12;
 export const initial: RecommendationRequest = {
   ids: [], dialogue: undefined, excludeIds: [], adjustments: [], method: 'distinctive',
-  nearby: false, minMatches: 1, offset: 0, limit: 12,
+  nearby: false, minMatches: 1, offset: 0, limit: 30,
 };
 
 export interface Display {
@@ -53,12 +54,17 @@ export function readRecommendationUrl(search: string, hash: string, defaults: Pi
     adjustments.push({ text: match[1], weight: Number(match[2]), required: !!match[3] });
     if (adjustments.length === 32) break;
   }
+  // Old shared links use one-based pages of 12. New links use the same
+  // zero-based p parameter and page size as the home and bookmark tabs.
+  const legacy = !p.has('p') && validId(Number(p.get('page')));
+  const limit = legacy ? LEGACY_LIMIT : initial.limit;
+  const page = legacy ? Number(p.get('page')) - 1 : Number(p.get('p'));
   const input: RecommendationRequest = {
     ...initial, dialogue, ids: seeds, adjustments,
     method: p.get('method') === 'coverage' ? 'coverage' : 'distinctive',
     nearby: p.has('nearby') ? p.get('nearby') === '1' : !!dialogue,
     minMatches: integer(p.get('min'), 32),
-    offset: (integer(p.get('page'), 0xffffffff) - 1) * initial.limit,
+    limit, offset: validId(page) ? page * limit : 0,
     excludeIds: ids(p.get('exclude') ?? fragment.get('exclude'), 5000)
       .filter(id => !seeds.includes(id)),
   };
@@ -85,7 +91,8 @@ export function recommendationUrl(input: RecommendationRequest, display: Display
   if (!input.dialogue && !input.ids.length) return { search: '', hash: '' };
   if (input.dialogue) for (const q of [input.dialogue].flat()) p.append('q', q);
   if (input.ids.length) p.set('ids', input.ids.join(','));
-  if (input.offset) p.set('page', String(input.offset / input.limit + 1));
+  if (input.limit === LEGACY_LIMIT) p.set('page', String(input.offset / LEGACY_LIMIT + 1));
+  else if (input.offset) p.set('p', String(input.offset / input.limit));
   if (input.method !== initial.method) p.set('method', input.method);
   if (input.minMatches !== 1) p.set('min', String(input.minMatches));
   if (input.nearby !== !!input.dialogue) p.set('nearby', String(Number(input.nearby)));

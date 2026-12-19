@@ -1,9 +1,9 @@
-import { Fragment, startTransition, useOptimistic, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { Fragment, startTransition, useOptimistic, useMemo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { isAxiosError } from 'axios';
-import { Bookmark, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Columns2, GalleryHorizontal, Grid3X3, LayoutGrid, PanelLeftClose, PanelLeftOpen, Pin, Plus, RotateCcw, SlidersHorizontal, X, ZoomIn } from 'lucide-react';
+import { Bookmark, ChevronDown, CircleHelp, Columns2, GalleryHorizontal, Grid3X3, LayoutGrid, PanelLeftClose, PanelLeftOpen, Pin, Plus, RotateCcw, SlidersHorizontal, X, ZoomIn } from 'lucide-react';
 import { MAX_DIALOGUES } from '@violet-web/shared';
 import { dialogueValue, initial, MAX_SEEDS, validId, readRecommendationUrl, recommendationUrl, type Display } from './recommendation-url';
 import type { RecommendationRequest, RecommendationResponse, RecommendationTerm, TermAdjustment } from '@violet-web/shared';
@@ -14,6 +14,8 @@ import { useRecordMessageSearchHistory } from '../hooks/useMessageSearchHistory'
 import { useBookmarkGroups } from '../hooks/useBookmarks';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useAppStore } from '../stores/app-store';
+import { InfiniteScroll } from '../components/common/InfiniteScroll';
+import { Pagination } from '../components/common/Pagination';
 import { WorkThumbnail } from '../components/common/WorkThumbnail';
 import { RecommendationResult } from '../components/recommendations/RecommendationResult';
 import s from './RecommendationPage.module.css';
@@ -39,6 +41,7 @@ function useRecommendationState() {
 
   function update(patch: Partial<RecommendationRequest>, replace = false) {
     const next = { ...input, offset: 0, ...patch };
+    if (patch.ids || 'dialogue' in patch) next.limit = initial.limit;
     const keepScroll = patch.offset === undefined && !('dialogue' in patch) && !patch.ids;
     commit({ input: next, display: { ...display, selected: {}, unfolded: [] } }, replace, keepScroll);
   }
@@ -262,21 +265,31 @@ export default function RecommendationPage() {
   const { input, update, changeSeeds, display, show } = state;
   const { view, width, panel } = display;
   const server = useAppStore(state => state.messageSearchServerUrl);
-  const results = useRef<HTMLElement>(null);
+  const infinite = useAppStore(state => state.scrollMode === 'infinite');
   const grid = useRef<HTMLDivElement>(null);
   const compact = useMediaQuery('(max-width: 1199px), (max-height: 540px)');
   const [filters, setFilters] = useState(false);
   const [help, setHelp] = useState(false);
   const termsOpen = panel ?? !compact;
   const identity = JSON.stringify([input.dialogue, input.ids]);
-  const { data, isFetching, error, refetch, isPlaceholderData } = useQuery({
-    queryKey: ['recommend', server, identity, input],
-    queryFn: ({ signal }) => recommendWorks(input, server, signal),
+  const { data: response, isFetching, error, refetch, isPlaceholderData, hasNextPage, fetchNextPage, isFetchNextPageError } = useInfiniteQuery({
+    queryKey: ['recommend', server, identity, input, infinite],
+    initialPageParam: input.offset,
+    queryFn: ({ signal, pageParam }) => recommendWorks({ ...input, offset: pageParam }, server, signal),
+    getNextPageParam: (last, _, offset) => {
+      const next = offset + input.limit;
+      return infinite && last.results.length && next < last.total ? next : undefined;
+    },
     enabled: !!input.dialogue || input.ids.length > 0,
     placeholderData: (old, query) => query?.queryKey[1] === server && query.queryKey[2] === identity ? old : undefined,
     retry: false,
     staleTime: 60_000,
   });
+  const data = useMemo(() => {
+    if (!response) return undefined;
+    const first = response.pages[0];
+    return response.pages.length === 1 ? first : { ...first, results: response.pages.flatMap(p => p.results) };
+  }, [response]);
   useEffect(() => {
     document.title = t('nav.recommendations') + ' - Violet';
     return () => { document.title = 'Violet'; };
@@ -307,9 +320,8 @@ export default function RecommendationPage() {
 
   const status = isAxiosError(error) ? error.response?.status : 0;
   const problem = status === 501 || status === 404 ? 'unsupported' : status === 413 ? 'broad' : 'error';
-  function page(offset: number) {
-    update({ offset });
-    results.current?.scrollIntoView({ block: 'start' });
+  function page(index: number) {
+    update({ offset: index * input.limit });
   }
 
   return (
@@ -319,6 +331,7 @@ export default function RecommendationPage() {
         {t('recommend.' + problem)}
         <button className={s.secondary} onClick={() => {
           if (status === 400 && input.adjustments.length) update({ adjustments: [] });
+          else if (isFetchNextPageError) void fetchNextPage();
           else void refetch();
         }}>{t('recommend.retry')}</button>
       </div>}
@@ -329,7 +342,7 @@ export default function RecommendationPage() {
         <div role="status" className={s.notice}>{t('recommend.noTerms')}</div>}
       {!!data?.terms.length && <div className={s.workspace}>
         {termsOpen && <TermList terms={data.terms} state={state} />}
-        <section ref={results} className={s.results} aria-busy={isFetching}>
+        <section className={s.results} aria-busy={isFetching}>
           <div className={s.toolbar}>
             {!termsOpen && <button className={s.toggle} aria-expanded="false"
               onClick={() => { show({ panel: true }); setFilters(false); }}>
@@ -370,23 +383,21 @@ export default function RecommendationPage() {
             <p>{t('recommend.groups', { n: data.seedGroups, total: data.corpusSize.toLocaleString() })} · {t(data.reused ? 'recommend.cached' : 'recommend.fresh', { ms: data.elapsedMs.toFixed(1) })}</p>
           </div>}
           {!data.results.length && <div className={s.notice}>{t('recommend.noResults')}</div>}
-          <div ref={grid} className={s.grid} data-view={view} style={{ '--scene-width': width + 'px' } as CSSProperties}>
-            {data.results.map(work => <RecommendationResult key={work.articleId} work={work} terms={data.terms} display={display} show={show}
-              onAdd={input.ids.length < MAX_SEEDS - Number(!!input.dialogue) ? () => changeSeeds([...input.ids, work.articleId]) : undefined}
-              onExclude={input.excludeIds.length < 5000 ? () => update({
-                excludeIds: [...input.excludeIds, work.articleId],
-                offset: input.offset > 0 && data.results.length === 1 ? input.offset - input.limit : input.offset,
-              }) : undefined} />)}
-          </div>
-          {(data.total > input.limit || input.offset > 0) && <div className={s.pages}>
-            <button disabled={isFetching || !input.offset} onClick={() => page(input.offset - input.limit)}>
-              <ChevronLeft size={16} />{t('home.prev')}
-            </button>
-            {input.offset / input.limit + 1} / {Math.ceil(data.total / input.limit)}
-            <button disabled={isFetching || input.offset + input.limit >= data.total} onClick={() => page(input.offset + input.limit)}>
-              {t('home.next')}<ChevronRight size={16} />
-            </button>
-          </div>}
+          {infinite && input.offset > 0 && <button className={s.secondary} disabled={isFetching}
+            onClick={() => page(input.offset / input.limit - 1)}>{t('home.prev')}</button>}
+          <InfiniteScroll hasMore={infinite && !!hasNextPage && !error && !isPlaceholderData}
+            loading={infinite && isFetching} onLoadMore={() => void fetchNextPage()}>
+            <div ref={grid} className={s.grid} data-view={view} style={{ '--scene-width': width + 'px' } as CSSProperties}>
+              {data.results.map(work => <RecommendationResult key={work.articleId} work={work} terms={data.terms} display={display} show={show}
+                onAdd={input.ids.length < MAX_SEEDS - Number(!!input.dialogue) ? () => changeSeeds([...input.ids, work.articleId]) : undefined}
+                onExclude={input.excludeIds.length < 5000 ? () => update({
+                  excludeIds: [...input.excludeIds, work.articleId],
+                  offset: input.offset > 0 && data.results.length === 1 ? input.offset - input.limit : input.offset,
+                }) : undefined} />)}
+            </div>
+          </InfiniteScroll>
+          {!infinite && <Pagination page={input.offset / input.limit} totalPages={Math.ceil(data.total / input.limit)}
+            disabled={isFetching} onPage={page} />}
         </section>
       </div>}
     </div>

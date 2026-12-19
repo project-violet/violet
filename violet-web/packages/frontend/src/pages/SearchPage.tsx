@@ -1,3 +1,4 @@
+import { Pagination } from '../components/common/Pagination';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -31,25 +32,7 @@ export function SearchPage() {
         <>
           <p className={styles.count}>{t('home.results', { count: data.totalCount })}</p>
           <SearchResultGrid articles={data.articles} />
-          {totalPages > 1 && (
-            <div className={styles.pagination}>
-              <button
-                disabled={page === 0}
-                onClick={() => setPage((p) => p - 1)}
-              >
-                {t('home.prev')}
-              </button>
-              <span>
-                {page + 1} / {totalPages}
-              </span>
-              <button
-                disabled={page >= totalPages - 1}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                {t('home.next')}
-              </button>
-            </div>
-          )}
+          <Pagination page={page} totalPages={totalPages} onPage={setPage} />
         </>
       )}
     </div>

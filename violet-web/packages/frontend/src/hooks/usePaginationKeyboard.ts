@@ -7,7 +7,7 @@ import { useEffect } from 'react';
 export function usePaginationKeyboard(
   page: number,
   totalPages: number,
-  setPage: (updater: number | ((prev: number) => number)) => void,
+  setPage: (page: number) => void,
   enabled: boolean,
 ) {
   useEffect(() => {
@@ -15,14 +15,16 @@ export function usePaginationKeyboard(
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey
+        || target.isContentEditable || target.closest('input, textarea, select, [role="slider"], [role="dialog"]')
+        || document.querySelector('dialog[open], [aria-modal="true"]')) return;
 
       if (e.key === 'ArrowLeft' && page > 0) {
         e.preventDefault();
-        setPage((p) => p - 1);
+        setPage(page - 1);
       } else if (e.key === 'ArrowRight' && page < totalPages - 1) {
         e.preventDefault();
-        setPage((p) => p + 1);
+        setPage(page + 1);
       }
     };
 

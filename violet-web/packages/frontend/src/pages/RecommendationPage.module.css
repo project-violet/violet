@@ -23,7 +23,7 @@
 
 .sources:not(:has(.selection)) { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
 .sources form, .group, .selection, .term, .term label, .termHeader,
-.toolbar, .controls, .controls label, .methods, .pages, .notice, .strip {
+.toolbar, .controls, .controls label, .methods, .notice, .strip {
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
@@ -48,7 +48,7 @@
   padding: 0 12px;
 }
 
-.primary, .secondary, .toggle, .icon, .restore, .pages button {
+.primary, .secondary, .toggle, .icon, .restore {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -57,7 +57,7 @@
   white-space: nowrap;
 }
 
-.primary, .secondary, .pages button {
+.primary, .secondary {
   padding: 0 14px;
   height: 40px;
   font-weight: 500;
@@ -69,7 +69,7 @@
 }
 
 .primary:hover:enabled { background: var(--color-primary-hover); }
-.secondary, .pages button { border: 1px solid var(--color-border); background: var(--color-surface); }
+.secondary { border: 1px solid var(--color-border); background: var(--color-surface); }
 .selection { gap: var(--spacing-xs); }
 .toggle { font-weight: 500; min-height: 34px; padding: 0 6px; }
 .toggle span { color: var(--color-text-secondary); font-size: .79rem; font-variant-numeric: tabular-nums; }
@@ -79,14 +79,13 @@
   color: var(--accent-text);
   background: color-mix(in srgb, var(--color-primary) 14%, transparent);
 }
-.icon:hover:enabled, .toggle:hover, .secondary:hover:enabled, .pages button:hover:enabled {
+.icon:hover:enabled, .toggle:hover, .secondary:hover:enabled {
   background: var(--color-bg-hover);
   color: var(--color-text);
 }
 
 .lab :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
-.seeds button:disabled, .terms button:disabled, .term select:disabled,
-.pages button:disabled { cursor: default; opacity: .5; }
+.seeds button:disabled, .terms button:disabled, .term select:disabled { cursor: default; opacity: .5; }
 
 .strip {
   overflow-x: auto;
@@ -198,6 +197,9 @@
 .term select:not([disabled]):has(option:checked:not([value="1"])) { color: var(--accent-text); font-weight: 600; }
 
 .results {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
   flex: 1;
   min-width: 0;
   container-type: inline-size;
@@ -276,8 +278,6 @@
   color: var(--color-text-secondary);
   flex-wrap: wrap;
 }
-
-.pages { justify-content: center; margin-top: var(--spacing-lg); font-size: .83rem; gap: var(--spacing-md); }
 
 @container (max-width: 1080px) {
   .toolbar { gap: 6px 12px; }

@@ -10,12 +10,12 @@ const defaults = { view: 'gallery', width: 380, zoom: true } as const;
 
 test('a shared recommendation preserves the request, scene and view across devices', () => {
   const input = {
-    ...initial, dialogue: '내일 만나', ids: [42, 7], offset: 24, minMatches: 2, method: 'coverage' as const,
+    ...initial, dialogue: '내일 만나', ids: [42, 7], offset: 60, minMatches: 2, method: 'coverage' as const,
     adjustments: [{ text: '다녀올게', weight: 0.5, required: true }, { text: '산책하자', weight: 0, required: false }],
     excludeIds: [843, 344],
   };
   const { search, hash } = recommendationUrl(input, display);
-  assert.equal(new URLSearchParams(search).get('page'), '3');
+  assert.equal(new URLSearchParams(search).get('p'), '2');
   assert.deepEqual(readRecommendationUrl(search, hash, defaults), { input, display });
   assert.deepEqual(recommendationUrl(initial, display), { search: '', hash: '' });
 });
@@ -42,4 +42,16 @@ test('AND links preserve each phrase, deduplicate whitespace and retain legacy s
   const url = recommendationUrl({ ...input, dialogue }, display);
   assert.ok(url.search.length < 6000);
   assert.deepEqual(readRecommendationUrl(url.search, '#' + url.hash, defaults).input.dialogue, dialogue);
+});
+
+test('pagination keeps old offsets and uses zero-based p for new links', () => {
+  const legacy = readRecommendationUrl('?q=내일&page=2', '', defaults);
+  assert.equal(legacy.input.offset, 12);
+  assert.equal(legacy.input.limit, 12);
+  const back = recommendationUrl({ ...legacy.input, offset: 0 }, display);
+  assert.equal(readRecommendationUrl(back.search, '', defaults).input.limit, 12);
+  const current = readRecommendationUrl('?q=내일&p=1', '', defaults);
+  assert.equal(current.input.offset, 30);
+  assert.equal(current.input.limit, 30);
+  assert.equal(new URLSearchParams(recommendationUrl({ ...current.input, offset: 0 }, display).search).has('p'), false);
 });
