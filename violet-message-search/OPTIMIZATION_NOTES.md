@@ -562,3 +562,54 @@ through loading, estimated from time to the first profile line minus the
 first query time, ranged from 1.09–1.16 s before and 0.85–1.19 s after.
 The host file cache was not flushed. The slowest test remains a low-overlap
 query, where weak bounds still admit millions of messages.
+
+## Compact resident metadata
+
+The resident loader now stores a search key in eight bytes per message.
+It holds a 32-bit text offset, a 16-bit byte count and the OCR confidence
+in units of 0.0001. A key uses a separate full-width entry if a field
+overflows, hits the reserved marker or fails a bit-for-bit round trip.
+Coordinates use four 16-bit integers with an independent fallback for
+fractional, negative and out-of-range values. The fallback also preserves
+signed zero. The FSCM input format and output JSON fields are unchanged.
+
+Every 64 rows share a bitmap of article and page boundaries. A population
+count through a row selects its location in the list of runs. Ranking can
+skip this lookup for unscoped queries. Only the returned rows need their
+rectangles and optional raw text. The mobile reader keeps its two bounded
+buffers and reads display metadata when materializing results.
+
+Savings depend on page grouping, stored raw text and how often full-width
+values occur. In particular, an arena offset past 4 GiB uses a wide key.
+The optional check below compares the loaded columns against each source
+record and checks that the article index covers every message in order.
+Run it on a machine with room for the resident index.
+
+```sh
+FSCM_VERIFY_PATH=/path/to/merged-0.fscm cargo test --release --features raw --lib verify_resident_metadata -- --ignored --nocapture
+```
+
+### Comparison with 64ce44a
+
+The file contained 46,307,303 keyboard-only messages across 110,234
+articles. All records passed the metadata check. The extended benchmark
+above ran in fifteen pairs of fresh macOS arm64 release processes with
+`raw`, varying which build ran first. All 24 top-100 JSON responses
+matched byte for byte in every pair. These are medians. Engine times
+exclude startup, HTTP and serialization.
+
+| Measure | 64ce44a | Compact metadata |
+| --- | ---: | ---: |
+| Peak RSS (MiB) | 4,027.25 | 3,022.94 |
+| 24 queries combined (ms) | 481.11 | 392.72 |
+| Contains 끝나면연락해줘 (ms) | 37.92 | 35.57 |
+| Contains 천천히얘기해줄래 (ms) | 50.07 | 39.54 |
+| Contains 내일아침까지기다려줘 (ms) | 68.89 | 50.13 |
+| Contains 보고 in range (ms) | 1.49 | 1.72 |
+| Contains 다녀왔어 (ms) | 1.75 | 1.92 |
+| Similar 천천히얘기해줄래 (ms) | 11.77 | 11.75 |
+
+The median peak fell by 1,004 MiB (24.9%). The summed query time fell
+18.4%. Individual medians varied, with some short and range queries
+taking up to 0.23 ms longer. These measurements describe the benchmark
+process. They do not measure a long-running service with cached responses.

@@ -116,12 +116,16 @@ and FSCM layout are unchanged. The resident server indexes byte and bigram
 presence by message length for converted queries of 2–64 bytes. It can use
 the same index for broad ID ranges. Mobile mode keeps its bounded scan.
 
-Resident memory depends on the length distribution and whether original
-OCR text is present. With `raw` and 46.3 million keyboard-only messages,
-the extended benchmark peaked at about 3.93 GiB. Files with stored OCR
-also use a column of 12-byte ranges and the original text bytes. See the
-[resident benchmark](OPTIMIZATION_NOTES.md#resident-bitmap-index) for
-the workload and comparison with the previous index.
+The resident loader stores compact text ranges, confidence values and
+rectangles, with full-width storage for values that cannot round-trip.
+Messages on the same page share an article and page number. No data
+migration is required.
+
+With `raw` and 46.3 million keyboard-only messages, median peak process
+RSS was 2.95 GiB in the extended benchmark. The total depends on message
+length, page grouping and the proportion of full-width values. Files with
+original OCR text also use a column of 12-byte ranges and the original
+bytes. See [measurements and metadata verification](OPTIMIZATION_NOTES.md#compact-resident-metadata).
 
 The optional reference test is the only consumer of the old C++ wrapper.
 Run it from this directory with a C++17 compiler and the pinned submodule

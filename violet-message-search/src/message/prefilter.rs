@@ -36,14 +36,20 @@ fn hash(pair: &[u8], level: usize) -> usize {
     FIRST_PAIR + (key.wrapping_mul(0x9e3779b1) >> (32 - PAIR_BITS[level])) as usize
 }
 
-pub(super) fn build(messages: &[MessageMeta], bytes: &[u8], base: usize) -> Vec<Shard> {
-    messages
-        .par_chunks(SHARD)
-        .enumerate()
-        .map(|(chunk, records)| {
+pub(super) fn build(
+    messages: &metadata::Metadata,
+    bytes: &[u8],
+    base: usize,
+) -> io::Result<Vec<Shard>> {
+    (0..(messages.len() - base).div_ceil(SHARD))
+        .into_par_iter()
+        .map(|chunk| {
+            let start = base + chunk * SHARD;
+            let count = (messages.len() - start).min(SHARD);
             let mut buckets: [Bucket; MAX_LEN.len()] = Default::default();
-            for (id, record) in records.iter().enumerate() {
-                let level = MAX_LEN.partition_point(|&max| max < record.message.len as usize);
+            for id in 0..count {
+                let len = messages.key(start + id).0.len as usize;
+                let level = MAX_LEN.partition_point(|&max| max < len);
                 buckets[level].ids.push(id as u16);
             }
             for (level, bucket) in buckets.iter_mut().enumerate() {
@@ -52,10 +58,12 @@ pub(super) fn build(messages: &[MessageMeta], bytes: &[u8], base: usize) -> Vec<
                     .bits
                     .resize(stride * (FIRST_PAIR + (1 << PAIR_BITS[level])), 0);
                 for (i, &id) in bucket.ids.iter().enumerate() {
-                    let r = records[id as usize].message;
-                    let start = r.offset as usize;
-                    let text = &bytes[start..start + r.len as usize];
-                    if records[id as usize].correct >= 1.0 {
+                    let (range, correct) = messages.key(start + id as usize);
+                    let text = range.bytes(bytes);
+                    if !text.is_ascii() && std::str::from_utf8(text).is_err() {
+                        return Err(invalid_data("invalid message UTF-8"));
+                    }
+                    if correct >= 1.0 {
                         bucket.bits[HIGH_CONFIDENCE * stride + i / 64] |= 1 << (i % 64);
                     }
                     for &b in text {
@@ -66,10 +74,10 @@ pub(super) fn build(messages: &[MessageMeta], bytes: &[u8], base: usize) -> Vec<
                     }
                 }
             }
-            Shard {
-                base: base + chunk * SHARD,
+            Ok(Shard {
+                base: start,
                 buckets,
-            }
+            })
         })
         .collect()
 }

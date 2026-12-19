@@ -5,13 +5,42 @@ use std::sync::atomic::Ordering as AtomicOrdering;
 use std::time::{Duration, Instant};
 
 use super::super::{
-    invalid_data, millis, search_profile_enabled, FlatRecord, MessageMeta, MessageStore, TextRange,
-    FLAT_RECORD_LEN,
+    invalid_data, millis, search_profile_enabled, FlatRecord, MessageSource, StoredMessage,
+    TextRange, FLAT_RECORD_LEN,
 };
 use super::{MobileStore, HEADER_LEN, MIB};
 
 // Cancellation/progress interval for metadata decoding, not the buffer capacity.
 const METADATA_CHECK_INTERVAL: usize = 65_536;
+
+// A mobile block is discarded after ranking. It needs no resident
+// indexes, packed columns, page numbers, or output coordinates.
+#[derive(Default)]
+pub(super) struct ScanBlock {
+    pub(super) messages: Vec<ScanRecord>,
+    pub(super) message_bytes: Vec<u8>,
+}
+
+#[derive(Default)]
+pub(super) struct ScanRecord {
+    pub(super) article_id: u32,
+    pub(super) message: TextRange,
+    correct: f32,
+}
+
+impl MessageSource for ScanBlock {
+    fn message_at(&self, index: usize) -> StoredMessage<'_> {
+        let record = &self.messages[index];
+        // SAFETY: validate_block_text checked every range before the handoff.
+        let message =
+            unsafe { std::str::from_utf8_unchecked(record.message.bytes(&self.message_bytes)) };
+        StoredMessage {
+            index,
+            message,
+            correct: record.correct,
+        }
+    }
+}
 
 impl MobileStore {
     pub(super) fn scan_metadata(
@@ -53,7 +82,7 @@ impl MobileStore {
     }
     pub(super) fn scan(
         &self,
-        mut visit: impl FnMut(usize, &MessageStore) -> io::Result<()>,
+        mut visit: impl FnMut(usize, &ScanBlock) -> io::Result<()>,
     ) -> io::Result<()> {
         let started = Instant::now();
         let mut score_time = Duration::ZERO;
@@ -62,7 +91,7 @@ impl MobileStore {
         let result = std::thread::scope(|threads| {
             let (ready_blocks_sender, ready_blocks) = std::sync::mpsc::sync_channel(0);
             let (empty_blocks_sender, empty_blocks) = std::sync::mpsc::sync_channel(1);
-            empty_blocks_sender.send(MessageStore::default()).unwrap();
+            empty_blocks_sender.send(ScanBlock::default()).unwrap();
             let producer = threads.spawn(move || {
                 self.read_blocks(|base, block| {
                     ready_blocks_sender.send((base, block)).map_err(|_| {
@@ -107,7 +136,7 @@ impl MobileStore {
     // Reader loop: fill metadata, load text, hand off the block, then release pages.
     fn read_blocks(
         &self,
-        mut exchange_block: impl FnMut(usize, MessageStore) -> io::Result<MessageStore>,
+        mut exchange_block: impl FnMut(usize, ScanBlock) -> io::Result<ScanBlock>,
     ) -> io::Result<()> {
         let mut file_base = 0;
         let mut decode_time = Duration::ZERO;
@@ -117,7 +146,7 @@ impl MobileStore {
 
         for source in &self.sources {
             let mut reader = SourceReader::open(self, source)?;
-            let mut block = MessageStore::default();
+            let mut block = ScanBlock::default();
             block.messages.reserve(self.record_limit);
             block.message_bytes = Vec::with_capacity(self.text_limit);
 
@@ -182,11 +211,7 @@ impl<'a> SourceReader<'a> {
         self.next_record < self.source.count
     }
 
-    fn load_text(
-        &mut self,
-        block: &mut MessageStore,
-        range: &std::ops::Range<u64>,
-    ) -> io::Result<()> {
+    fn load_text(&mut self, block: &mut ScanBlock, range: &std::ops::Range<u64>) -> io::Result<()> {
         self.text
             .seek(SeekFrom::Start(self.source.text_start + range.start))?;
         self.text.read_exact(&mut block.message_bytes)?;
@@ -209,7 +234,7 @@ impl<'a> SourceReader<'a> {
 
     // Decode only enough metadata to fit one block's record and text allowances.
     // Keep the first record of the next block pending without seeking backwards.
-    fn fill_metadata(&mut self, block: &mut MessageStore) -> io::Result<std::ops::Range<u64>> {
+    fn fill_metadata(&mut self, block: &mut ScanBlock) -> io::Result<std::ops::Range<u64>> {
         let remaining = self.source.count - self.next_record;
         block.messages.clear();
         block.messages.reserve(self.store.record_limit);
@@ -221,7 +246,7 @@ impl<'a> SourceReader<'a> {
         let mut text_start = u64::MAX;
         let mut text_end = 0;
         while block.messages.len() < remaining && block.messages.len() < self.store.record_limit {
-            if block.messages.len() % METADATA_CHECK_INTERVAL == 0 {
+            if block.messages.len().is_multiple_of(METADATA_CHECK_INTERVAL) {
                 self.store.check_cancel()?;
             }
             let record = match self.pending_record.take() {
@@ -243,15 +268,13 @@ impl<'a> SourceReader<'a> {
             }
             text_start = extended_start;
             text_end = extended_end;
-            block.messages.push(MessageMeta {
+            block.messages.push(ScanRecord {
                 article_id: record.article_id,
-                page: record.page,
                 message: TextRange {
                     offset: record.message_offset,
                     len: record.message_len,
                 },
                 correct: record.correct,
-                rects: record.rects,
             });
         }
         let length = (text_end - text_start) as usize;
@@ -260,7 +283,7 @@ impl<'a> SourceReader<'a> {
     }
 }
 
-pub(super) fn validate_block_text(block: &mut MessageStore, low: u64) -> io::Result<()> {
+pub(super) fn validate_block_text(block: &mut ScanBlock, low: u64) -> io::Result<()> {
     // Validate contiguous UTF-8 once, then only check each record's boundaries.
     // Gaps/raw bytes need not be valid UTF-8: retain the per-record fallback.
     let text = std::str::from_utf8(&block.message_bytes).ok();
