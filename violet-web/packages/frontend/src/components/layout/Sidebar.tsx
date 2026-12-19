@@ -1,6 +1,6 @@
 import { NavLink, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Home, Bookmark, Crop, History, Download, Settings, ChevronLeft, ChevronRight, Sparkles, Flame, Sun, Moon, Monitor, MessageSquareText, BrainCircuit, Network, FlaskConical, UsersRound, ChartNoAxesCombined } from 'lucide-react';
+import { Home, Bookmark, Crop, History, Download, Settings, ChevronLeft, ChevronRight, Sparkles, Flame, Sun, Moon, Monitor, MessageSquareText, BrainCircuit, Network, FlaskConical, UsersRound, ChartNoAxesCombined, Telescope } from 'lucide-react';
 import { DiscordIcon } from '../icons/DiscordIcon';
 import { GithubIcon } from '../icons/GithubIcon';
 import { useAppStore } from '../../stores/app-store';
@@ -16,6 +16,7 @@ const navItems = [
   { to: '/downloads', labelKey: 'nav.downloads', icon: Download },
   { to: '/ai-search', labelKey: 'nav.aiSearch', icon: Sparkles },
   { to: '/message-search', labelKey: 'nav.messageSearch', icon: MessageSquareText },
+  { to: '/recommendations', labelKey: 'nav.recommendations', icon: Telescope },
   { to: '/llm-search', labelKey: 'nav.llmSearch', icon: BrainCircuit },
   { to: '/keyword-graph', labelKey: 'nav.keywordGraph', icon: Network },
   { to: '/work-experiment', labelKey: 'nav.workExperiment', icon: FlaskConical },
@@ -44,7 +45,7 @@ export function Sidebar() {
         {navItems.filter((item) =>
           isRouteAvailable(item.to)
           && (item.to !== '/ai-search' || aiSearchEnabled)
-          && (item.to !== '/message-search' || messageSearchEnabled)
+          && (!['/message-search', '/recommendations'].includes(item.to) || messageSearchEnabled)
           && (item.to !== '/llm-search' || llmSearchEnabled)
         ).map((item) => {
           const Icon = item.icon;

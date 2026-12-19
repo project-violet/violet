@@ -5,6 +5,8 @@ import type {
   MessageSearchResponse,
   MessageSearchResult,
   MessageSearchStatusResponse,
+  RecommendationRequest,
+  RecommendationResponse,
 } from '@violet-web/shared';
 import { getUserDb } from '../services/user-db.js';
 import { getContentDb, isContentDbReady } from '../services/content-db.js';
@@ -396,5 +398,75 @@ messageSearchRouter.get('/status', async (req, res) => {
       error: message,
     };
     res.status(502).json(response);
+  }
+});
+
+const validId = (id: unknown) => typeof id === 'number' && Number.isInteger(id) && id > 0 && id <= 0xffffffff;
+const validPhrase = (text: unknown) => typeof text === 'string' && /^[가-힣]{3,7}$/.test(text);
+
+function validRecommendations(data: RecommendationResponse, input: RecommendationRequest): boolean {
+  const hidden = new Set([...input.ids, ...input.excludeIds]);
+  return Number.isInteger(data?.corpusSize) && Number.isInteger(data.seedGroups)
+    && Number.isFinite(data.elapsedMs) && typeof data.reused === 'boolean'
+    && Array.isArray(data.missingIds) && data.missingIds.every(id => input.ids.includes(id))
+    && Array.isArray(data.terms) && data.terms.length <= 32
+    && data.terms.every(t => validPhrase(t?.text) && Number.isInteger(t.seedCount)
+      && Number.isInteger(t.groupCount) && Number.isInteger(t.workCount) && Number.isFinite(t.importance))
+    && Array.isArray(data.results) && data.results.length <= input.limit
+    && Number.isInteger(data.total) && data.total >= data.results.length
+    && data.results.every(work => validId(work?.articleId) && !hidden.has(work.articleId)
+      && Number.isFinite(work.score) && Array.isArray(work.matches)
+      && work.matches.length >= input.minMatches && work.matches.length <= data.terms.length
+      && work.matches.every(m => Number.isInteger(m?.term) && m.term >= 0 && m.term < data.terms.length
+        && typeof m.text === 'string' && Number.isInteger(m.page) && m.page >= 0
+        && Number.isFinite(m.correctness) && Array.isArray(m.rect) && m.rect.length === 4 && m.rect.every(Number.isFinite)));
+}
+
+// Reuse dialogue search's server selection. Only forward recommendation fields.
+messageSearchRouter.post('/recommend', async (req, res) => {
+  const { baseUrl: requested, ids, excludeIds, method, nearby, minMatches, offset, limit, adjustments } = req.body ?? {};
+  const baseUrl = normalizeBaseUrl(requested);
+  const input: RecommendationRequest = { ids, excludeIds, method, nearby, minMatches, offset, limit, adjustments };
+  if (!baseUrl || !Array.isArray(input.ids) || input.ids.length < 1 || input.ids.length > 64
+    || !input.ids.every(validId) || !Array.isArray(input.excludeIds) || input.excludeIds.length > 5000
+    || !input.excludeIds.every(validId) || !['distinctive', 'coverage'].includes(input.method)
+    || typeof input.nearby !== 'boolean' || !Number.isSafeInteger(input.offset) || input.offset < 0
+    || !Number.isInteger(input.limit) || input.limit < 1 || input.limit > 60
+    || !Number.isInteger(input.minMatches) || input.minMatches < 1 || input.minMatches > 32
+    || !Array.isArray(input.adjustments) || input.adjustments.length > 32
+    || input.adjustments.some(a => !a || !validPhrase(a.text) || typeof a.weight !== 'number'
+      || !(a.weight >= 0 && a.weight <= 3) || typeof a.required !== 'boolean' || (a.required && !a.weight))
+    || new Set(input.adjustments.map(a => a.text)).size !== input.adjustments.length) {
+    res.status(400).json({ code: 'INVALID_RECOMMENDATION' });
+    return;
+  }
+  input.adjustments = input.adjustments.map(({ text, weight, required }) => ({ text, weight, required }));
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), getTimeoutMs());
+  res.once('close', () => controller.abort());
+  try {
+    const response = await fetch(new URL('/recommend', baseUrl), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+      redirect: 'error',
+      signal: controller.signal,
+    });
+    if ([404, 405, 501].includes(response.status)) {
+      res.status(501).json({ code: 'RECOMMENDATIONS_UNAVAILABLE' });
+      return;
+    }
+    if (!response.ok) {
+      res.status([400, 413, 422].includes(response.status) ? response.status : 502)
+        .json({ code: 'RECOMMENDATIONS_FAILED' });
+      return;
+    }
+    const data = await response.json();
+    if (!validRecommendations(data, input)) throw new Error('Invalid FSCM recommendation response');
+    res.json(data);
+  } catch {
+    if (!res.destroyed) res.status(502).json({ code: 'RECOMMENDATIONS_FAILED' });
+  } finally {
+    clearTimeout(timeout);
   }
 });

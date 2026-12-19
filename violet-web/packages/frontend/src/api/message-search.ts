@@ -4,8 +4,16 @@ import type {
   MessageSearchMode,
   MessageSearchResponse,
   MessageSearchStatusResponse,
+  RecommendationRequest,
+  RecommendationResponse,
 } from '@violet-web/shared';
 import { api } from './client';
+
+export async function recommendWorks(input: RecommendationRequest, baseUrl: string, signal: AbortSignal) {
+  const { data } = await api.post<RecommendationResponse>('/message-search/recommend',
+    { ...input, baseUrl }, { signal, timeout: 130_000 });
+  return data;
+}
 
 export async function messageSearch(
   query: string,

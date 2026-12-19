@@ -9,6 +9,43 @@ cargo run -r --bin fast-search-rs -- 127.0.0.1 12332 --data-paths data/merged-0.
 
 Use `--splits N` only when you want to generate multiple `.fscm` files.
 
+## Dialogue recommendations (experimental)
+
+Run the resident server above. For example, send two IDs from your local corpus.
+
+```sh
+curl -s http://127.0.0.1:12332/recommend -H 'Content-Type: application/json' \
+  -d '{"ids":[101,102],"method":"distinctive","minMatches":2,"nearby":true,"limit":12}'
+```
+
+* The server samples OCR lines with confidence ≥ 0.7 from 1–64 examples,
+  extracting 3–7 contiguous Korean syllables from normalized keyboard text.
+  Spaces and some legacy characters can be lost. This discovers recurring
+  substrings, including partial words. It does not infer semantic synonyms.
+* Examples sharing at least 20 distinct five-to-seven-syllable phrases on
+  their first four pages are grouped transitively to reduce the effect of
+  duplicate introductions. Grouping and sampling are heuristics.
+* A first pass counts distinct works for up to 4,096 candidates. The server
+  drops phrases with no matches beyond their sampled support or with document
+  frequency above `clamp(floor(N/10), 10, 10000)`. It selects up to 32 phrases,
+  favoring diverse support and suppressing overlaps. A second pass records
+  matching pages for other works. Only the latest example set is cached.
+* In `distinctive` mode each base weight is `max(0.25, groups - 1) × ln((N + 1) / df)²`.
+  Here `groups` counts supporting example groups, `N` is the corpus size in works
+  and `df` counts works containing that phrase. In `coverage` mode every base
+  weight is 1. Each phrase contributes once. Scores are percentages of the total
+  active weight matched in a work, or its best three-page window when `nearby`
+  is true. They are not probabilities.
+* Send `adjustments` such as `[{"text":"기다려줘","weight":2,"required":true}]`
+  using phrases from the response. Multipliers range from 0 (disabled) to 3.
+  Required phrases and `minMatches` must fit in the same scoring window.
+  `excludeIds` hides works. Use `offset` and `limit` (1–60) for pagination.
+* `results[].matches[].term` indexes `terms`. Both term and page indices start
+  at zero. Each match includes a rectangle in image pixels, confidence and
+  an OCR excerpt. `elapsedMs` measures server work including cache wait.
+  HTTP 413 indicates that the 1.5 million hit budget was exceeded. The
+  streaming `--mobile` server returns HTTP 501.
+
 ## Mobile / bounded-memory full-corpus search
 
 ```sh

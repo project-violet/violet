@@ -19,12 +19,14 @@ use crate::displant::HangulConverter;
 mod metadata;
 pub mod mobile;
 mod prefilter;
+pub mod recommendations;
 
 static MESSAGES: LazyLock<RwLock<MessageStore>> =
     LazyLock::new(|| RwLock::new(MessageStore::default()));
 
 #[derive(Default)]
 struct MessageStore {
+    recommendations: recommendations::Cache,
     messages: metadata::Metadata,
     message_bytes: Vec<u8>,
     overlapping_offsets: bool,

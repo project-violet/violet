@@ -13,6 +13,7 @@ import styles from './MessageSearchCard.module.css';
 
 interface MessageSearchCardProps {
   result: MessageSearchResult;
+  showScore?: boolean;
 }
 
 interface ImageSize {
@@ -24,12 +25,13 @@ function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
-export function MessageSearchCard({ result }: MessageSearchCardProps) {
+export function MessageSearchCard({ result, showScore = true }: MessageSearchCardProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const cardRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [imageSize, setImageSize] = useState<ImageSize | null>(null);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [showInfoDialog, setShowInfoDialog] = useState(false);
   const [showPageThumbnails, setShowPageThumbnails] = useState(false);
   const { data: article } = useArticle(showInfoDialog ? result.articleId : 0);
@@ -112,15 +114,16 @@ export function MessageSearchCard({ result }: MessageSearchCardProps) {
         <div className={styles.imageFrame} style={{ aspectRatio }}>
           <BookmarkToggleButton articleId={result.articleId} />
 
-          {imageUrl ? (
+          {imageUrl && imageUrl !== failedUrl ? (
             <>
-              <div className={styles.scoreBar}>
+              {showScore && <div className={styles.scoreBar}>
                 <span>{t('messageSearch.score')}: {result.matchScore}</span>
                 <span>{t('messageSearch.correctness')}: {(result.correctness * 100).toFixed(2)}%</span>
-              </div>
+              </div>}
               <img
                 className={styles.image}
                 src={imageUrl}
+                onError={() => setFailedUrl(imageUrl)}
                 loading="lazy"
                 onLoad={(event) => {
                   const img = event.currentTarget;
@@ -148,7 +151,7 @@ export function MessageSearchCard({ result }: MessageSearchCardProps) {
             </>
           ) : (
             <div className={styles.placeholder}>
-              {isError
+              {isError || (imageUrl && imageUrl === failedUrl)
                 ? t('messageSearch.imageError')
                 : visible && gallery
                 ? t('messageSearch.invalidPage')
