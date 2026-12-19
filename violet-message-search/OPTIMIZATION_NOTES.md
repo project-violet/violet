@@ -416,3 +416,73 @@ Candidate counts, exact counts and all returned score and OCR confidence
 pairs matched the baseline. Equal scores and confidence now use file position
 as the final tie break. At a tied cutoff this can change which records appear.
 All three optimized runs returned identical ordered results.
+
+## Native Rust scoring
+
+The production scorer uses keyboard bytes and the Indel normalization
+`100 * (1 - distance / combined_length)`. It keeps the full and partial
+ratio APIs. The short path uses one bit per query position in a 64-bit
+word. Longer queries propagate shift and subtraction carries across words.
+The two clipped edges reuse forward and reversed LCS rows. Equal lengths
+also evaluate the opposite direction.
+
+The resident loader builds a contiguous array of 64-bit bigram signatures
+in file order. For partial queries of 5–64 bytes with a selective signature,
+the engine first tries to fill the remaining results at a cutoff of 85.
+The filter uses a bound on the number of missing pairs. Hash collisions
+only add candidates. NEON and AVX2 select eight records per batch, with a
+scalar fallback. The normal scorer verifies the survivors. If too few
+qualify, the engine discards this pass and reruns the unrestricted ranking.
+Such queries can pay for two scans. Mobile mode keeps its bounded scan
+and uses the new scorer without building a signature array.
+
+Large ID ranges covering over a quarter of the records can use the packed
+text scan. Both exact and fuzzy stages enforce the requested IDs before
+ranking. The range benchmark below avoids a temporary array of 21,643,268
+indices (about 83 MiB).
+
+### Local comparison against 8f93e91
+
+Same 46,307,303-record file and query_bench workload as above. Three
+alternating pairs of fresh processes, release builds with raw text,
+100 results per query, macOS arm64. These are median engine milliseconds
+from FSCM_PROFILE. The baseline used the previous nightly build and the
+native version used Rust stable. Results include the toolchain change.
+No HTTP, startup or JSON time is included.
+
+| Scope | Query | C++ baseline ms | Rust ms |
+| --- | --- | ---: | ---: |
+| Full | 보고 | 31.59 | 11.03 |
+| Full | 친구 | 8.09 | 7.38 |
+| Full | 다녀왔어 | 4.94 | 5.21 |
+| Full, fuzzy | 보고해줘 | 132.67 | 49.28 |
+| Full, fuzzy | 돌아오면얘기 | 555.78 | 40.69 |
+| Full, fuzzy | 제대로들려줘 | 156.83 | 44.03 |
+| Range | 친구 | 37.06 | 7.93 |
+| Range | 보고 | 33.07 | 11.72 |
+
+All eight ordered lists matched across each pair, including raw text,
+scores and coordinates. Individual fuzzy runs spanned 39.74–82.94 ms.
+Median peak process RSS over this workload was 4,249 MiB before and
+4,161 MiB after. Without the raw feature the extra signature array costs
+about 353 MiB on this corpus. Loading builds the signatures once per file.
+
+The optional C++ fixture compared 2.4 million score/cutoff combinations
+without a mismatch. ARM64 NEON was tested locally. AVX2 was checked
+against scalar results under x86-64 QEMU with AVX2 detection asserted.
+No Intel hardware throughput was measured.
+
+### Kernel experiments
+
+A synthetic run of 7,864,320 equal-length 16-byte comparisons on Apple
+silicon took about 43 ms each with u16, u32 and u64 scalar states.
+Handwritten LLVM IR took 47 ms and inline AArch64 assembly took 57 ms.
+The compiler already generated a shift, subtraction and AND for the row
+update, followed by CNT and ADDV for the population count. Keeping a
+single short scalar path avoids duplicating the kernel.
+
+An experimental eight-lane NEON LCS loop took 18 ms on pre-transposed
+equal-length input or 27 ms including transposition. That experiment
+does not include grouping variable-length messages, window shifts or
+cutoff pruning. Production SIMD batches the fixed-width signatures and
+preserves file order for the variable-length scorer.

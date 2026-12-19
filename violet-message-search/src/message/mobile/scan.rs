@@ -251,7 +251,7 @@ impl<'a> SourceReader<'a> {
                     len: record.message_len,
                 },
                 #[cfg(feature = "raw")]
-                raw: None,
+                raw: TextRange::default(),
                 correct: record.correct,
                 rects: record.rects,
             });

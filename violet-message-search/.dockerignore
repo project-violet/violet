@@ -4,3 +4,5 @@ data
 mobile-dist
 *.zip
 *.log
+
+cxx/

@@ -1,13 +1,3 @@
-#![allow(warnings)]
-
-use std::ffi::CString;
-use std::os::raw::c_char;
-
-include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
-
-#[link(name = "binding", kind = "static")]
-extern "C" {}
-
 pub trait SimilarityMethod: Sync {
     fn exact_similarity(&self, _message: &str) -> Option<f64> {
         None
@@ -24,72 +14,209 @@ pub trait SimilarityMethod: Sync {
     fn similarity(&self, message: &str, score_cutoff: f64) -> f64;
 }
 
-static EMPTY_MESSAGE: [u8; 1] = [0];
-
-fn message_parts(message: &str) -> (*const c_char, usize) {
-    let bytes = message.as_bytes();
-    let ptr = if bytes.is_empty() {
-        EMPTY_MESSAGE.as_ptr()
-    } else {
-        bytes.as_ptr()
-    };
-    (ptr.cast(), bytes.len())
+// The index stores keyboard bytes. A bit in the LCS row denotes a column
+// whose score increased. Each query builds its match masks just once.
+struct Pattern {
+    len: usize,
+    masks: [u64; 256],
+    tail: Vec<[u64; 256]>,
 }
 
-pub struct CachedRatio {
-    scorer: *mut binding_CachedRatioBinding,
-}
+impl Pattern {
+    fn new(query: &[u8]) -> Self {
+        Self::compile(query.iter().copied())
+    }
+    fn compile(bytes: impl ExactSizeIterator<Item = u8>) -> Self {
+        let mut pattern = Self {
+            len: bytes.len(),
+            masks: [0; 256],
+            tail: vec![[0; 256]; bytes.len().saturating_sub(1) / 64],
+        };
+        for (i, byte) in bytes.enumerate() {
+            let word = if i < 64 {
+                &mut pattern.masks
+            } else {
+                &mut pattern.tail[i / 64 - 1]
+            };
+            word[byte as usize] |= 1 << (i % 64);
+        }
+        pattern
+    }
 
-unsafe impl Sync for CachedRatio {}
+    fn lcs(&self, text: &[u8], scratch: &mut [u64]) -> usize {
+        if self.len <= 64 {
+            return lcs64(&self.masks, text);
+        }
+        scratch.fill(0);
+        for &b in text {
+            self.advance(b, scratch);
+        }
+        count(scratch)
+    }
 
-impl Drop for CachedRatio {
-    fn drop(&mut self) {
-        unsafe { binding_destroy(self.scorer) };
+    fn advance(&self, b: u8, scratch: &mut [u64]) {
+        let mut shift = 1;
+        let mut borrow = false;
+        let words = std::iter::once(&self.masks).chain(&self.tail);
+        for (row, masks) in scratch.iter_mut().zip(words) {
+            let x = *row | masks[b as usize];
+            let y = (*row << 1) | shift;
+            shift = *row >> 63;
+            let (d, b1) = x.overflowing_sub(y);
+            let (d, b2) = d.overflowing_sub(borrow as u64);
+            borrow = b1 || b2;
+            *row = x & !d;
+        }
+    }
+
+    fn scratch(&self) -> Vec<u64> {
+        if self.len <= 64 {
+            Vec::new()
+        } else {
+            vec![0; self.len.div_ceil(64)]
+        }
     }
 }
 
+fn count(words: &[u64]) -> usize {
+    words.iter().map(|w| w.count_ones() as usize).sum()
+}
+
+#[inline]
+fn step(row: u64, mask: u64) -> u64 {
+    let x = row | mask;
+    x & !x.wrapping_sub((row << 1) | 1)
+}
+
+#[inline]
+fn lcs64(masks: &[u64; 256], text: &[u8]) -> usize {
+    text.iter()
+        .fold(0, |row, &b| step(row, masks[b as usize]))
+        .count_ones() as usize
+}
+
+// Keep the normalization order used by the previous Indel scorer, including
+// comparisons near floating-point cutoff boundaries.
+#[inline]
+fn ratio(sum: usize, common: usize, cutoff: f64) -> f64 {
+    let score = if sum == 0 {
+        1.0
+    } else {
+        1.0 - (sum - 2 * common) as f64 / sum as f64
+    };
+    if score >= cutoff / 100.0 {
+        score * 100.0
+    } else {
+        0.0
+    }
+}
+
+pub struct CachedRatio(Pattern);
 impl CachedRatio {
     pub fn from(query: &str) -> Self {
-        let c_query = CString::new(query).unwrap();
-        let scorer = unsafe { binding_create(c_query.as_ptr()) };
-        Self { scorer }
+        Self(Pattern::new(query.as_bytes()))
     }
 }
-
 impl SimilarityMethod for CachedRatio {
-    fn similarity(&self, message: &str, score_cutoff: f64) -> f64 {
-        let (message, message_len) = message_parts(message);
-        unsafe { binding_similarity(self.scorer, message, message_len, score_cutoff) }
+    fn similarity(&self, message: &str, cutoff: f64) -> f64 {
+        let sum = self.0.len + message.len();
+        if ratio(sum, self.0.len.min(message.len()), cutoff) == 0.0 {
+            return 0.0;
+        }
+        ratio(
+            sum,
+            self.0.lcs(message.as_bytes(), &mut self.0.scratch()),
+            cutoff,
+        )
     }
 }
 
 pub struct CachedPartialRatio {
-    scorer: *mut binding_CachedPartialRatioBinding,
     query: String,
-    masks: [u64; 256],
-}
-
-unsafe impl Sync for CachedPartialRatio {}
-
-impl Drop for CachedPartialRatio {
-    fn drop(&mut self) {
-        unsafe { binding_destroy_partial(self.scorer) };
-    }
+    pattern: Pattern,
+    reverse: Pattern,
 }
 
 impl CachedPartialRatio {
     pub fn from(query: &str) -> Self {
-        let c_query = CString::new(query).unwrap();
-        let scorer = unsafe { binding_create_partial(c_query.as_ptr()) };
-        let mut masks = [0; 256];
-        for (i, byte) in query.bytes().take(64).enumerate() {
-            masks[byte as usize] |= 1u64 << i;
-        }
+        let reverse = Pattern::compile(query.bytes().rev());
         Self {
-            masks,
-            scorer,
-            query: query.to_string(),
+            query: query.to_owned(),
+            pattern: Pattern::new(query.as_bytes()),
+            reverse,
         }
+    }
+
+    fn possible(&self, text: &[u8], cutoff: f64) -> bool {
+        let n = self.pattern.len;
+        if n > 64 || cutoff <= 0.0 {
+            return true;
+        }
+        // Every alignment is inside a block of 2n-1 bytes. With LCS k,
+        // its maximum possible score is 200k/(n+k), even at a clipped edge.
+        let mut pos = 0;
+        loop {
+            let end = (pos + 2 * n - 1).min(text.len());
+            let k = lcs64(&self.pattern.masks, &text[pos..end]);
+            if 200.0 * k as f64 >= (cutoff - 1e-10) * (n + k) as f64 {
+                return true;
+            }
+            if end == text.len() {
+                return false;
+            }
+            pos += n;
+        }
+    }
+
+    fn partial(&self, text: &[u8], cutoff: f64) -> f64 {
+        let n = self.pattern.len;
+        let m = text.len();
+        let mut best = 0.0f64;
+        let mut scratch = self.pattern.scratch();
+        // One shift can increase the window LCS by at most one. Skip
+        // positions which cannot improve the best score or reach cutoff.
+        let mut pos = 0;
+        let mut needed = ((cutoff * n as f64 / 100.0 - 1e-9).ceil() as usize).max(1);
+        while pos < m - n {
+            let k = self.pattern.lcs(&text[pos..pos + n], &mut scratch);
+            if k >= needed {
+                let score = (1.0 - (n - k) as f64 / n as f64) * 100.0;
+                if score >= cutoff {
+                    best = score;
+                    if k == n {
+                        return 100.0;
+                    }
+                }
+                needed = k + 1;
+            }
+            pos += needed - k;
+        }
+        // Prefixes and suffixes may be shorter. The suffix pass includes
+        // the last full window. Equal lengths also require the reverse match.
+        if n <= 64 {
+            let mut prefix = 0;
+            let mut suffix = 0;
+            for i in 0..n {
+                if i + 1 < n {
+                    prefix = step(prefix, self.pattern.masks[text[i] as usize]);
+                    best = best.max(ratio(n + i + 1, prefix.count_ones() as usize, cutoff));
+                }
+                suffix = step(suffix, self.reverse.masks[text[m - 1 - i] as usize]);
+                best = best.max(ratio(n + i + 1, suffix.count_ones() as usize, cutoff));
+            }
+        } else {
+            scratch.fill(0);
+            let mut suffix = self.reverse.scratch();
+            for i in 0..n {
+                if i + 1 < n {
+                    self.pattern.advance(text[i], &mut scratch);
+                    best = best.max(ratio(n + i + 1, count(&scratch), cutoff));
+                }
+                self.reverse.advance(text[m - 1 - i], &mut suffix);
+                best = best.max(ratio(n + i + 1, count(&suffix), cutoff));
+            }
+        }
+        best
     }
 }
 
@@ -97,52 +224,34 @@ impl SimilarityMethod for CachedPartialRatio {
     fn substring(&self) -> Option<&str> {
         Some(&self.query)
     }
-
     fn exact_matches_dominate_fuzzy(&self) -> bool {
         true
     }
-
     fn exact_similarity(&self, message: &str) -> Option<f64> {
-        if !self.query.is_empty() && message.contains(&self.query) {
-            Some(100.0)
-        } else {
-            None
-        }
+        (!self.query.is_empty() && message.contains(&self.query)).then_some(100.0)
     }
-
-    fn similarity(&self, message: &str, score_cutoff: f64) -> f64 {
-        // A partial ratio compares the shorter string to a substring of
-        // the longer one. If the full strings share an LCS of length k,
-        // every such alignment scores at most 200*k/(shorter_len+k).
-        // Keep ties (and a margin for RapidFuzz rounding) for OCR ranking.
-        let len = self.query.len();
-        if score_cutoff > 0.0 && (1..=64).contains(&len) && len <= message.len() {
-            // RapidFuzz only considers windows up to len bytes. Overlap
-            // blocks by len-1 so every alignment lies in at least one block.
-            let mut bytes = message.as_bytes();
-            loop {
-                let block = &bytes[..bytes.len().min(2 * len - 1)];
-                // Bit-parallel LCS: set bits mark increases along the DP row.
-                let mut row = 0u64;
-                for &byte in block {
-                    let x = row | self.masks[byte as usize];
-                    row = x & !x.wrapping_sub((row << 1) | 1);
-                }
-                let k = row.count_ones() as usize;
-                if 200.0 * (k as f64) >= (score_cutoff - 1e-10) * (len + k) as f64 {
-                    break;
-                }
-                if block.len() == bytes.len() {
-                    return 0.0;
-                }
-                bytes = &bytes[len..];
-            }
+    fn similarity(&self, message: &str, cutoff: f64) -> f64 {
+        let n = self.pattern.len;
+        if cutoff > 100.0 {
+            return 0.0;
         }
-        let (message, message_len) = message_parts(message);
-        unsafe { binding_similarity_partial(self.scorer, message, message_len, score_cutoff) }
+        if n == 0 || message.is_empty() {
+            return if n == message.len() { 100.0 } else { 0.0 };
+        }
+        if n > message.len() {
+            return Self::from(message).partial(self.query.as_bytes(), cutoff);
+        }
+        if !self.possible(message.as_bytes(), cutoff) {
+            return 0.0;
+        }
+        let score = self.partial(message.as_bytes(), cutoff);
+        if n == message.len() && score < 100.0 {
+            score.max(Self::from(message).partial(self.query.as_bytes(), cutoff.max(score)))
+        } else {
+            score
+        }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::{CachedPartialRatio, SimilarityMethod};
@@ -154,6 +263,74 @@ mod tests {
 
     fn test_partial(src: &str, tar: &str) -> usize {
         CachedPartialRatio::from(src).similarity(tar, 0.0) as usize
+    }
+
+    // Independent scalar DP oracle for word carries and clipped edges.
+    fn reference(a: &[u8], b: &[u8]) -> f64 {
+        let mut row = vec![0; b.len() + 1];
+        for x in a {
+            let mut diagonal = 0;
+            for (j, y) in b.iter().enumerate() {
+                let prev = row[j + 1];
+                row[j + 1] = if x == y {
+                    diagonal + 1
+                } else {
+                    prev.max(row[j])
+                };
+                diagonal = prev;
+            }
+        }
+        super::ratio(a.len() + b.len(), row[b.len()], 0.0)
+    }
+
+    #[test]
+    fn bit_parallel_scores_match_dynamic_programming() {
+        let mut seed = 7u32;
+        let mut sample = |n| -> String {
+            (0..n)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    (b'a' + (seed >> 30) as u8) as char
+                })
+                .collect()
+        };
+        for n in [1, 2, 5, 16, 31, 32, 63, 64, 65, 80, 127, 128, 129] {
+            let q = sample(n);
+            for m in [n, n + 3, n * 2 + 1] {
+                let text = sample(m);
+                let (a, b) = (q.as_bytes(), text.as_bytes());
+                let full = reference(a, b);
+                let mut best = 0.0f64;
+                for w in b.windows(n) {
+                    best = best.max(reference(a, w));
+                }
+                for i in 1..n {
+                    best = best
+                        .max(reference(a, &b[..i]))
+                        .max(reference(a, &b[m - i..]));
+                    if n == m {
+                        best = best
+                            .max(reference(b, &a[..i]))
+                            .max(reference(b, &a[n - i..]));
+                    }
+                }
+                assert_eq!(CachedRatio::from(&q).similarity(&text, 0.0), full);
+                for (left, right) in [(&q, &text), (&text, &q)] {
+                    let scorer = CachedPartialRatio::from(left);
+                    assert_eq!(scorer.similarity(right, 0.0), best);
+                    assert_eq!(scorer.similarity(right, best - 0.01), best);
+                    assert_eq!(scorer.similarity(right, best + 0.01), 0.0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn empty_and_embedded_zero_bytes() {
+        assert_eq!(test("", ""), 100);
+        assert_eq!(test_partial("", ""), 100);
+        assert_eq!(test_partial("x", ""), 0);
+        assert_eq!(test_partial("a\0b", "xa\0by"), 100);
     }
 
     #[test]
@@ -175,37 +352,6 @@ mod tests {
         let scorer = CachedRatio::from("abcd");
         assert_eq!(scorer.similarity("abcde", 88.0) as usize, 88);
         assert_eq!(scorer.similarity("abcde", 89.0) as usize, 0);
-    }
-
-    #[test]
-    fn partial_cutoff_matches_unpruned_rapidfuzz() {
-        let mut state = 42u32;
-        let mut sample = |len| -> String {
-            (0..len)
-                .map(|_| {
-                    state = state.wrapping_mul(1664525).wrapping_add(1013904223);
-                    (b'a' + (state >> 30) as u8) as char
-                })
-                .collect()
-        };
-        for len in [1, 2, 5, 12, 31, 63, 64, 65] {
-            let query = sample(len);
-            let scorer = CachedPartialRatio::from(&query);
-            for n in 0..=3 * len {
-                let text = sample(n);
-                let (ptr, size) = super::message_parts(&text);
-                for cutoff in [50.0, 80.0, 99.0, scorer.similarity(&text, 0.0)] {
-                    let reference = unsafe {
-                        super::binding_similarity_partial(scorer.scorer, ptr, size, cutoff)
-                    };
-                    assert_eq!(
-                        scorer.similarity(&text, cutoff),
-                        reference,
-                        "{len} {n} {cutoff}"
-                    );
-                }
-            }
-        }
     }
 
     #[test]

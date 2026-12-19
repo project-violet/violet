@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use itertools::Itertools;
 use rayon::iter::{
-    IndexedParallelIterator, IntoParallelIterator, IntoParallelRefIterator, ParallelIterator,
+    IndexedParallelIterator, IntoParallelIterator, IntoParallelRefIterator,
+    IntoParallelRefMutIterator, ParallelIterator,
 };
 use rayon::slice::ParallelSlice;
 use serde::Serialize;
@@ -20,6 +21,7 @@ use crate::cache::{with_cache_status, CacheStatus};
 use crate::displant::HangulConverter;
 
 pub mod mobile;
+mod prefilter;
 
 static MESSAGES: LazyLock<RwLock<MessageStore>> =
     LazyLock::new(|| RwLock::new(MessageStore::default()));
@@ -29,6 +31,7 @@ struct MessageStore {
     messages: Vec<MessageMeta>,
     message_bytes: Vec<u8>,
     overlapping_offsets: bool,
+    signatures: Vec<u64>,
     by_article: HashMap<u32, Vec<MessageIndex>>,
 }
 
@@ -50,7 +53,7 @@ const FLAT_VERSION: u32 = 1;
 const FLAT_FLAG_RAW: u32 = 1;
 const FLAT_RECORD_LEN: usize = 52;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct TextRange {
     offset: u64,
     len: u32,
@@ -63,7 +66,8 @@ struct MessageMeta {
     message: TextRange,
 
     #[cfg(feature = "raw")]
-    raw: Option<TextRange>,
+    // FSCM uses length zero for absent OCR, so no Option tag is needed.
+    raw: TextRange,
 
     correct: f32,
     rects: [f32; 4],
@@ -109,11 +113,11 @@ impl FlatRecord {
             message_offset: meta.message.offset,
             message_len: meta.message.len,
             #[cfg(feature = "raw")]
-            raw_offset: meta.raw.map_or(0, |raw| raw.offset),
+            raw_offset: meta.raw.offset,
             #[cfg(not(feature = "raw"))]
             raw_offset: 0,
             #[cfg(feature = "raw")]
-            raw_len: meta.raw.map_or(0, |raw| raw.len),
+            raw_len: meta.raw.len,
             #[cfg(not(feature = "raw"))]
             raw_len: 0,
             correct: meta.correct,
@@ -185,7 +189,7 @@ impl FlatMessageWriter {
             page: message.page,
             message: message_range,
             #[cfg(feature = "raw")]
-            raw: raw_range,
+            raw: raw_range.unwrap_or_default(),
             correct: message.correct,
             rects: message.rects,
         });
@@ -211,8 +215,8 @@ impl FlatMessageWriter {
         for mut message in other.messages {
             message.message.offset += byte_base;
             #[cfg(feature = "raw")]
-            if let Some(raw) = &mut message.raw {
-                raw.offset += byte_base;
+            if message.raw.len != 0 {
+                message.raw.offset += byte_base;
             }
             self.messages.push(message);
         }
@@ -221,7 +225,7 @@ impl FlatMessageWriter {
     fn flags(&self) -> u32 {
         #[cfg(feature = "raw")]
         {
-            if self.messages.iter().any(|message| message.raw.is_some()) {
+            if self.messages.iter().any(|message| message.raw.len != 0) {
                 return FLAT_FLAG_RAW;
             }
         }
@@ -484,7 +488,7 @@ impl MessageStore {
                 page: message.page,
                 message: message_range,
                 #[cfg(feature = "raw")]
-                raw: raw_range,
+                raw: raw_range.unwrap_or_default(),
                 correct: message.correct,
                 rects: message.rects,
             });
@@ -551,10 +555,10 @@ impl MessageStore {
                     len: record.message_len,
                 },
                 #[cfg(feature = "raw")]
-                raw: (record.raw_len > 0).then_some(TextRange {
+                raw: TextRange {
                     offset: byte_base + record.raw_offset,
                     len: record.raw_len,
-                }),
+                },
                 correct: record.correct,
                 rects: record.rects,
             });
@@ -563,6 +567,16 @@ impl MessageStore {
         let start = self.message_bytes.len();
         self.message_bytes.resize(start + message_bytes_len, 0);
         reader.read_exact(&mut self.message_bytes[start..])?;
+        let bytes = &self.message_bytes;
+        let start_index = self.signatures.len();
+        self.signatures.resize(start_index + message_count, 0);
+        self.messages[self.messages.len() - message_count..]
+            .par_iter()
+            .zip(self.signatures[start_index..].par_iter_mut())
+            .for_each(|(meta, sig)| {
+                let begin = meta.message.offset as usize;
+                *sig = prefilter::signature(&bytes[begin..begin + meta.message.len as usize]);
+            });
         Ok(())
     }
 
@@ -581,7 +595,7 @@ impl MessageStore {
             page: meta.page,
             message: self.text(meta.message),
             #[cfg(feature = "raw")]
-            raw: meta.raw.map(|raw| self.text(raw)),
+            raw: (meta.raw.len != 0).then(|| self.text(meta.raw)),
             correct: meta.correct,
             rects: meta.rects,
         }
@@ -782,16 +796,48 @@ pub fn search_partial_contains_range(
     let converted = convert_query(query);
     let query_len = converted.len();
     let scope = format!("range={min}..={max}");
-    search_with_profile(
+    search_with_profile_inner(
         "contains-range",
         search_cache_key("contains-range", &scope, &converted, take),
         query,
         &converted,
         scope,
-        move |store| candidate_indices_range(min, max, store),
-        CachedPartialRatio::from(&converted),
-        move |message| query_len <= message.message.len(),
         take,
+        || {
+            let start = Instant::now();
+            let store = MESSAGES.read().unwrap();
+            let scorer = CachedPartialRatio::from(&converted);
+            // For broad ranges it costs more to expand millions of indices
+            // than to test the article ID only at actual substring hits.
+            let count: usize = store
+                .by_article
+                .iter()
+                .filter(|(id, _)| (min..=max).contains(*id))
+                .map(|(_, list)| list.len())
+                .sum();
+            if query_len >= 4 && !store.overlapping_offsets && count > store.messages.len() / 4 {
+                let elapsed = start.elapsed();
+                let (rows, mut stats) = search_all(
+                    &store,
+                    scorer,
+                    |m| (min..=max).contains(&m.article_id) && m.message.len() >= query_len,
+                    take,
+                );
+                stats.candidates = count;
+                (rows, stats, elapsed)
+            } else {
+                let indices = candidate_indices_range(min, max, &store);
+                let elapsed = start.elapsed();
+                let (rows, stats) = search_indices(
+                    &store,
+                    &indices,
+                    scorer,
+                    |m| m.message.len() >= query_len,
+                    take,
+                );
+                (rows, stats, elapsed)
+            }
+        },
     )
 }
 
@@ -1050,14 +1096,23 @@ fn search(
         if exact_results.len() >= take {
             exact_results
         } else {
-            exact_results.merge(collect_fuzzy_results(
-                store,
-                make_iter(),
-                &scorer,
-                &filter,
-                take,
-                true,
-            ))
+            // A speculative cutoff must never reduce recall. If the pass
+            // underfills top-k, discard it and search with the normal cutoff.
+            let fast = scorer
+                .substring()
+                .filter(|q| {
+                    subset.is_none()
+                        && (5..=64).contains(&q.len())
+                        && store.signatures.len() == store.messages.len()
+                        && prefilter::worthwhile(q)
+                })
+                .map(|q| prefilter::collect(store, q, &scorer, &filter, take));
+            let fuzzy = fast
+                .filter(|hits| hits.len() + exact_results.len() >= take)
+                .unwrap_or_else(|| {
+                    collect_fuzzy_results(store, make_iter(), &scorer, &filter, take, true)
+                });
+            exact_results.merge(fuzzy)
         }
     } else {
         collect_fuzzy_results(store, make_iter(), &scorer, &filter, take, false)
@@ -1369,7 +1424,10 @@ mod tests {
     #[test]
     #[cfg(feature = "raw")]
     fn raw_response_preserves_original_or_restores_keyboard_text() {
-        assert_eq!(response_text(Some("안녕 하세요! English"), "ignored"), "안녕 하세요! English");
+        assert_eq!(
+            response_text(Some("안녕 하세요! English"), "ignored"),
+            "안녕 하세요! English"
+        );
         assert_eq!(response_text(None, "dkssudgktpdy!"), "안녕하세요!");
         assert_eq!(response_text(Some(""), "dkssud!"), "안녕!");
     }
@@ -1408,6 +1466,51 @@ mod tests {
         assert_eq!(store.message_bytes, b"firstsecond");
         assert_eq!(store.message_at(0).message, "first");
         assert_eq!(store.message_at(1).message, "second");
+    }
+
+    #[test]
+    fn speculative_search_matches_scoped_scan_including_underfilled_pass() {
+        let query = "abcdefghijklm";
+        assert!(prefilter::worthwhile(query));
+        let mut writer = FlatMessageWriter::default();
+        for i in 0..4101 {
+            let text = match i {
+                0 => query,
+                1 => "abcdefghijkxx",
+                2 => "xycdefghijklm",
+                4095 => "abcdfghijklmz",
+                4096 => "xxabcdefghijkymzz",
+                4100 => "xabcdefghijklm",
+                _ => "vvvvvvvvvvvvvvvv",
+            };
+            writer.push(&test_message(i, text));
+        }
+        let mut file = Vec::new();
+        writer.write_to(&mut file).unwrap();
+        let mut store = MessageStore::default();
+        store.extend_from_flat_reader(Cursor::new(file)).unwrap();
+        let all: Vec<_> = (0..4101).collect();
+        for take in [3, 6, 15] {
+            let a = search_all(&store, CachedPartialRatio::from(query), |_| true, take);
+            let b = search_indices(
+                &store,
+                &all,
+                CachedPartialRatio::from(query),
+                |_| true,
+                take,
+            );
+            assert_eq!(a.0.len(), take);
+            assert!(a
+                .0
+                .iter()
+                .zip(&b.0)
+                .all(|(x, y)| x.id == y.id && x.score == y.score));
+            if take == 15 {
+                assert_eq!(a.1.fuzzy_scored, b.1.fuzzy_scored);
+            } else {
+                assert!(a.1.fuzzy_scored < b.1.fuzzy_scored);
+            }
+        }
     }
 
     #[test]

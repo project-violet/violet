@@ -74,7 +74,7 @@ docker build -f Dockerfile.mobile-build --output type=local,dest=./mobile-dist .
 ```
 
 The resulting `mobile-dist/fast-search-rs-mobile` requires Debian-compatible
-glibc and libstdc++; run it inside proot, not directly in the Android shell.
+glibc. Run it inside proot on Android.
 
 ## Article ID range search
 
@@ -107,3 +107,30 @@ the stored two-set keyboard text. This is best effort: removed spaces, literal
 English versus keyboard input, ambiguous syllable boundaries, and characters lost
 by the legacy encoder (notably final ㅊ) cannot be recovered exactly. The FSCM file
 and search keys are not modified.
+
+## Native scoring and verification
+
+Cargo uses stable Rust for both similarity scorers. Neither Cargo nor the
+Docker image needs RapidFuzz, CMake, bindgen, or a C++ compiler. The HTTP API
+and FSCM layout are unchanged. The resident server builds a 64-bit signature
+per message at load time. With `raw` enabled this replaces the space formerly
+used by the optional OCR range tag on 64-bit systems. Without `raw`, allow
+eight extra bytes per record. Mobile mode skips this index.
+
+The optional reference test is the only consumer of the old C++ wrapper.
+Run it from this directory with a C++17 compiler and the pinned submodule
+available. It compares both scorers with the old implementation at several
+cutoffs, including the exact score.
+
+```sh
+git submodule update --init cxx/RapidFuzz-cpp
+mkdir -p target/reference
+c++ -std=c++17 -O2 -Icxx/RapidFuzz-cpp -c cxx/main.cpp -o target/reference/main.o
+ar rcs target/reference/libvio_reference.a target/reference/main.o
+rustc --edition 2021 -O cxx/compare.rs -L target/reference -o target/reference/compare
+target/reference/compare
+```
+
+Run `cargo test --release` and `cargo test --release --features raw` for the
+standalone Rust tests. See [optimization notes](OPTIMIZATION_NOTES.md) for
+the full-corpus benchmark and limitations.
