@@ -21,15 +21,16 @@ impl MobileStore {
     ) -> io::Result<Vec<ScoredMessage>> {
         let take = take.min(1000);
         let mut best_hits = TopScoredMessages::new(take);
-        let filter = |m: &StoredMessage<'_>| {
-            scope.includes(m.article_id) && m.message.len() >= minimum_message_bytes
-        };
         let prefer_exact_matches = scorer.exact_matches_dominate_fuzzy();
         let mut exact_matches_found = 0usize;
         // Scan each block once. Exact hits dominate fuzzy scores, so once the
         // global heap is filled with exact hits no more fuzzy scoring is needed.
         // Earlier fuzzy hits are naturally evicted as better exact hits arrive.
         self.scan(|first_record, block| {
+            let filter = |m: &StoredMessage<'_>| {
+                scope.includes(block.messages[m.index].article_id)
+                    && m.message.len() >= minimum_message_bytes
+            };
             if prefer_exact_matches {
                 let block_hits = collect_exact_results(
                     block,

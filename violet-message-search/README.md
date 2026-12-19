@@ -74,7 +74,7 @@ docker build -f Dockerfile.mobile-build --output type=local,dest=./mobile-dist .
 ```
 
 The resulting `mobile-dist/fast-search-rs-mobile` requires Debian-compatible
-glibc and libstdc++; run it inside proot, not directly in the Android shell.
+glibc. Run it inside proot on Android.
 
 ## Article ID range search
 
@@ -107,3 +107,46 @@ the stored two-set keyboard text. This is best effort: removed spaces, literal
 English versus keyboard input, ambiguous syllable boundaries, and characters lost
 by the legacy encoder (notably final ㅊ) cannot be recovered exactly. The FSCM file
 and search keys are not modified.
+
+## Native scoring and verification
+
+Cargo uses stable Rust for both similarity scorers. Neither Cargo nor the
+Docker image needs RapidFuzz, CMake, bindgen, or a C++ compiler. The HTTP API
+and FSCM layout are unchanged. The resident server indexes byte and bigram
+presence by message length for converted queries of 2–64 bytes. It can use
+the same index for broad ID ranges. Mobile mode keeps its bounded scan.
+
+The resident loader stores compact text ranges, confidence values and
+rectangles, with full-width storage for values that cannot round-trip.
+Messages on the same page share an article and page number. No data
+migration is required.
+
+For resident `contains`, the loader reserves up to 416 MiB across all
+files for byte positions near the ends of long messages. Buckets that
+do not fit still use the byte and bigram index. See the
+[proof of the pruning bounds and tie handling](PREFILTER_PROOF.md).
+
+With `raw` and 46.3 million keyboard-only messages, median peak process
+RSS was 3.38 GiB in the [extended benchmark](OPTIMIZATION_NOTES.md#position-bounds-for-resident-contains).
+Only the extra position bitmaps have a 416 MiB budget. Total RSS depends
+on message lengths, page grouping, [full-width metadata](OPTIMIZATION_NOTES.md#compact-resident-metadata)
+and the unbounded resident response cache. Files with original OCR text
+also use a column of 12-byte ranges and the original bytes.
+
+The optional reference test is the only consumer of the old C++ wrapper.
+Run it from this directory with a C++17 compiler and the pinned submodule
+available. It compares both scorers with the old implementation at several
+cutoffs, including the exact score.
+
+```sh
+git submodule update --init cxx/RapidFuzz-cpp
+mkdir -p target/reference
+c++ -std=c++17 -O2 -Icxx/RapidFuzz-cpp -c cxx/main.cpp -o target/reference/main.o
+ar rcs target/reference/libvio_reference.a target/reference/main.o
+rustc --edition 2021 -O cxx/compare.rs -L target/reference -o target/reference/compare
+target/reference/compare
+```
+
+Run `cargo test --release` and `cargo test --release --features raw` for the
+standalone Rust tests. See [optimization notes](OPTIMIZATION_NOTES.md) for
+the full-corpus benchmark and limitations.

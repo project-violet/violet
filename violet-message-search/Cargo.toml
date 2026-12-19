@@ -16,11 +16,7 @@ rayon = "1.10.0"
 simd-json = "0.13.10"
 structopt = "0.3.26"
 libc = "0.2"
-
-[build-dependencies]
-bindgen = "0.69.4"
-cc = "1.1.7"
-cmake = "0.1.50"
+memchr = "2"
 
 [features]
 # Send request with raw message

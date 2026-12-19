@@ -11,7 +11,7 @@ use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
 
-use super::{convert_query, invalid_data, MessageMeta, MessageResult, ScoredMessage};
+use super::{convert_query, invalid_data, MessageResult, ScoredMessage};
 use crate::binding::{CachedPartialRatio, CachedRatio};
 
 mod ranking;
@@ -210,7 +210,8 @@ impl MobileStore {
         // leave the remaining half for scoring, responses, and runtime overhead.
         let buffer_allowance = budget / 8;
         let text_limit = buffer_allowance.min(32 * MIB);
-        let record_limit = (buffer_allowance / std::mem::size_of::<MessageMeta>()).min(1_048_576);
+        let record_limit =
+            (buffer_allowance / std::mem::size_of::<scan::ScanRecord>()).min(1_048_576);
         Ok(Self {
             sources,
             budget,

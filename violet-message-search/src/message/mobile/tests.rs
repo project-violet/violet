@@ -8,13 +8,13 @@ use super::scan::validate_block_text;
 use super::*;
 #[test]
 fn block_validation_checks_boundaries_and_ignores_unused_gaps() {
-    let f = Fixture::new();
-    let mut block = MessageStore::from_messages(f.messages[..2].to_vec());
+    let mut block = scan::ScanBlock::default();
+    block.messages.resize_with(2, scan::ScanRecord::default);
     block.message_bytes = b"a\xffb".to_vec();
     block.messages[0].message = TextRange { offset: 10, len: 1 };
     block.messages[1].message = TextRange { offset: 12, len: 1 };
     validate_block_text(&mut block, 10).unwrap();
-    assert_eq!(block.messages[1].message.offset, 2);
+    assert_eq!({ block.messages[1].message.offset }, 2);
     block.messages.truncate(1);
     block.message_bytes = "éa".as_bytes().to_vec();
     assert!(validate_block_text(&mut block, 0).is_err());
@@ -91,7 +91,8 @@ fn bounded_multifile_scans_match_resident_search() {
         for query in ["abcd", "nosuchquery", ""] {
             for take in [3, 30] {
                 let filter = |m: &StoredMessage<'_>| {
-                    scope.includes(m.article_id) && query.len() <= m.message.len()
+                    scope.includes(resident.messages.location(m.index).0)
+                        && query.len() <= m.message.len()
                 };
                 let expected =
                     search_all(&resident, CachedPartialRatio::from(query), filter, take).0;
@@ -107,7 +108,7 @@ fn bounded_multifile_scans_match_resident_search() {
                 let expected = search_all(
                     &resident,
                     CachedRatio::from(query),
-                    |m| scope.includes(m.article_id),
+                    |m| scope.includes(resident.messages.location(m.index).0),
                     take,
                 )
                 .0;
@@ -127,7 +128,9 @@ fn blocks_are_bounded_and_metadata_scan_keeps_global_indices() {
     s.scan(|base, block| {
         assert_eq!(base, seen);
         assert!(block.message_bytes.len() <= 64);
-        assert!(block.by_article.is_empty());
+        for (i, row) in block.messages.iter().enumerate() {
+            assert_eq!(row.article_id, f.messages[base + i].article_id);
+        }
         assert!(block.messages.len() <= s.record_limit);
         seen += block.messages.len();
         Ok(())
@@ -202,9 +205,17 @@ fn mobile_restores_missing_raw_text_and_checks_expanded_budget() {
     message.message = "dkssudgktpdy!".into();
     message.raw = None;
     writer.push(&message);
-    writer.write_to(&mut File::create(&f.paths[0]).unwrap()).unwrap();
+    writer
+        .write_to(&mut File::create(&f.paths[0]).unwrap())
+        .unwrap();
     let mut store = f.store();
-    let hit = || vec![ScoredMessage { index: 0, correct: 1.0, score: 100.0 }];
+    let hit = || {
+        vec![ScoredMessage {
+            index: 0,
+            correct: 1.0,
+            score: 100.0,
+        }]
+    };
     assert_eq!(store.materialize(hit()).unwrap()[0].raw, "안녕하세요!");
     store.budget = 16;
     assert!(store.materialize(hit()).is_err());

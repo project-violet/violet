@@ -80,4 +80,4 @@ docker buildx build --platform linux/amd64,linux/arm64 -t your-registry/violet-g
 docker buildx build --platform linux/amd64,linux/arm64 -t your-registry/violet-web:latest --push ./violet-web
 ```
 
-The Rust image is the most likely place to fail cross-architecture builds because it compiles a C++ binding through `bindgen`, `cmake`, and `ninja`. The Dockerfile installs those tools in the builder image so both amd64 and arm64 builds use the same Linux build path.
+The message-search image builds the Rust scorer directly. The optional C++ comparison fixture is excluded from the Docker build context.
