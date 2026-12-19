@@ -18,21 +18,45 @@ curl -s http://127.0.0.1:12332/recommend -H 'Content-Type: application/json' \
   -d '{"ids":[101,102],"method":"distinctive","minMatches":2,"nearby":true,"limit":12}'
 ```
 
+To start from a line of dialogue, send `{"dialogue":"내일 만나"}`.
+The query accepts 2–100 Korean syllables and ignores whitespace. It matches
+an exact substring of a single indexed OCR line. The server picks the
+highest-confidence matching page per work and mines other lines on that page
+and its two neighbors. It skips lines containing the query and excludes all
+directly matched works from recommendations, including those beyond the sample
+limit. The response reports the number of direct matches in works as
+`dialogueCount` and the sampled sources as `scenes` with zero-based pages.
+You can also supply up to 63 explicit `ids` with a query. These take priority
+as whole-work examples, leaving the remaining slots for scene sampling.
+Dialogue searches default to `nearby: true`. Set it to false to score whole
+works. When sampling, matches at the start or end of an OCR line have priority
+because the index loses word boundaries. Windows sharing two long lines with
+the sample are skipped. After ranking, identical long evidence passages (the
+strongest match and adjacent lines) are collapsed before pagination.
+
 * The server samples OCR lines with confidence ≥ 0.7 from 1–64 examples,
   extracting 3–7 contiguous Korean syllables from normalized keyboard text.
   Spaces and some legacy characters can be lost. This discovers recurring
   substrings, including partial words. It does not infer semantic synonyms.
-* Examples sharing at least 20 distinct five-to-seven-syllable phrases on
-  their first four pages are grouped transitively to reduce the effect of
-  duplicate introductions. Grouping and sampling are heuristics.
+* Examples sharing at least 20 distinct five-to-seven-syllable phrases in
+  their scene windows or the first four pages of manual examples are grouped
+  transitively. Grouping and sampling are heuristics.
 * A first pass counts distinct works for up to 4,096 candidates. The server
   drops phrases with no matches beyond their sampled support or with document
   frequency above `clamp(floor(N/10), 10, 10000)`. It selects up to 32 phrases,
   favoring diverse support and suppressing overlaps. A second pass records
   matching pages for other works. Only the latest example set is cached.
-* In `distinctive` mode each base weight is `max(0.25, groups - 1) × ln((N + 1) / df)²`.
+* For manual examples or fewer than eight sampled scenes, the `distinctive`
+  base weight is `max(0.25, groups - 1) × ln((N + 1) / df)²`.
   Here `groups` counts supporting example groups, `N` is the corpus size in works
-  and `df` counts works containing that phrase. In `coverage` mode every base
+  and `df` counts works containing that phrase.
+* With eight or more sampled scenes, require two supporting groups, suppress
+  overlapping fragments, and filter out background phrases. Weight by group
+  support plus same-page support, multiplied by the square root of IDF capped
+  at 5 before taking the root. For dialogue alone with at least 64 additional
+  scenes, check up to 512 of them for recurrence within one page of the query.
+  Multiply by `ln(1 + confirming works)`, dropping unconfirmed phrases.
+* In `coverage` mode every base
   weight is 1. Each phrase contributes once. Scores are percentages of the total
   active weight matched in a work, or its best three-page window when `nearby`
   is true. They are not probabilities.

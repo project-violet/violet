@@ -14,6 +14,7 @@ import styles from './MessageSearchCard.module.css';
 interface MessageSearchCardProps {
   result: MessageSearchResult;
   showScore?: boolean;
+  zoomOnHover?: boolean;
 }
 
 interface ImageSize {
@@ -25,7 +26,7 @@ function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
-export function MessageSearchCard({ result, showScore = true }: MessageSearchCardProps) {
+export function MessageSearchCard({ result, showScore = true, zoomOnHover = false }: MessageSearchCardProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const cardRef = useRef<HTMLDivElement>(null);
@@ -88,7 +89,8 @@ export function MessageSearchCard({ result, showScore = true }: MessageSearchCar
     return { left, top, width, height };
   }, [imageSize, result.rect]);
 
-  const aspectRatio = imageSize ? `${imageSize.width} / ${imageSize.height}` : '2 / 3';
+  const dimensions = imageSize ?? gallery?.dimensions?.[result.page];
+  const aspectRatio = dimensions ? `${dimensions.width} / ${dimensions.height}` : '2 / 3';
 
   const openViewer = () => {
     navigate(`/viewer/${result.articleId}?page=${result.page + 1}`);
@@ -111,15 +113,21 @@ export function MessageSearchCard({ result, showScore = true }: MessageSearchCar
   return (
     <>
       <div ref={cardRef} className={`${styles.card} bookmark-hover-scope`} onClick={openViewer}>
-        <div className={styles.imageFrame} style={{ aspectRatio }}>
+        <div className={styles.imageFrame} style={{ aspectRatio }}
+          onPointerMove={zoomOnHover ? e => {
+            if (e.pointerType !== 'mouse') return;
+            const frame = e.currentTarget;
+            const rect = frame.getBoundingClientRect();
+            frame.style.setProperty('--zoom-origin', (e.clientX - rect.left) + 'px ' + (e.clientY - rect.top) + 'px');
+          } : undefined}>
           <BookmarkToggleButton articleId={result.articleId} />
 
+          {showScore && imageUrl && imageUrl !== failedUrl && <div className={styles.scoreBar}>
+            <span>{t('messageSearch.score')}: {result.matchScore}</span>
+            <span>{t('messageSearch.correctness')}: {(result.correctness * 100).toFixed(2)}%</span>
+          </div>}
           {imageUrl && imageUrl !== failedUrl ? (
-            <>
-              {showScore && <div className={styles.scoreBar}>
-                <span>{t('messageSearch.score')}: {result.matchScore}</span>
-                <span>{t('messageSearch.correctness')}: {(result.correctness * 100).toFixed(2)}%</span>
-              </div>}
+            <div className={zoomOnHover ? styles.zoom : undefined}>
               <img
                 className={styles.image}
                 src={imageUrl}
@@ -148,7 +156,7 @@ export function MessageSearchCard({ result, showScore = true }: MessageSearchCar
                   }}
                 />
               )}
-            </>
+            </div>
           ) : (
             <div className={styles.placeholder}>
               {isError || (imageUrl && imageUrl === failedUrl)

@@ -37,10 +37,11 @@ pub struct Adjustment {
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Request {
     ids: Vec<u32>,
+    dialogue: Option<String>,
     exclude_ids: Vec<u32>,
     adjustments: Vec<Adjustment>,
     method: Method,
-    nearby: bool,
+    nearby: Option<bool>,
     min_matches: Option<usize>,
     offset: usize,
     limit: Option<usize>,
@@ -84,6 +85,8 @@ struct Recommendation {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Response {
+    scenes: Vec<Scene>,
+    dialogue_count: usize,
     corpus_size: usize,
     missing_ids: Vec<u32>,
     seed_groups: usize,
@@ -106,8 +109,18 @@ struct Candidate {
     hits: Vec<Hit>,
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Scene {
+    article_id: u32,
+    page: u32,
+}
+
 pub(super) struct Profile {
     seeds: Vec<u32>,
+    dialogue: Option<String>,
+    scenes: Vec<Scene>,
+    dialogue_count: usize,
     records: usize,
     groups: usize,
     terms: Vec<Term>,
@@ -125,7 +138,16 @@ fn run(store: &MessageStore, mut request: Request) -> Result<Response, Error> {
     let start = Instant::now();
     let min_matches = request.min_matches.unwrap_or(1);
     let limit = request.limit.unwrap_or(24);
-    if request.ids.is_empty()
+    let dialogue = request
+        .dialogue
+        .take()
+        .map(|q| q.split_whitespace().collect::<String>());
+    if (request.ids.is_empty() && dialogue.is_none())
+        || dialogue.as_ref().is_some_and(|q| {
+            !(2..=100).contains(&q.chars().count())
+                || !q.chars().all(|c| ('가'..='힣').contains(&c))
+                || request.ids.len() >= MAX_SEEDS
+        })
         || request.ids.len() > MAX_SEEDS
         || request.ids.contains(&0)
         || request.exclude_ids.len() > 5000
@@ -152,16 +174,18 @@ fn run(store: &MessageStore, mut request: Request) -> Result<Response, Error> {
     // Serialize memory-intensive analyses. Loads only append records, so the
     // record count is a generation number within this MessageStore.
     let mut cache = store.recommendations.lock().map_err(|_| Error::Internal)?;
-    let reused = cache
-        .as_ref()
-        .is_some_and(|p| p.seeds == seeds && p.records == store.messages.len());
+    let reused = cache.as_ref().is_some_and(|p| {
+        p.seeds == seeds && p.dialogue == dialogue && p.records == store.messages.len()
+    });
     if !reused {
         *cache = None;
-        *cache = Some(analyze(store, seeds)?);
+        *cache = Some(analyze(store, seeds, dialogue)?);
     }
     let profile = cache.as_ref().ok_or(Error::Internal)?;
     let (total, results) = rank(store, profile, &request, min_matches, limit)?;
     Ok(Response {
+        scenes: profile.scenes.clone(),
+        dialogue_count: profile.dialogue_count,
         corpus_size: store.by_article.len(),
         missing_ids,
         seed_groups: profile.groups,
@@ -176,20 +200,21 @@ fn run(store: &MessageStore, mut request: Request) -> Result<Response, Error> {
 #[derive(Default)]
 struct Support {
     works: u64,
-    opening: u64,
+    context: u64,
+    same_page: u64,
     count: u32,
 }
 
-// Repeated opening text can outweigh unrelated evidence. Merge examples
-// sharing at least 20 distinct long fragments in their first four pages.
+// Compare the first four pages of manual examples or the actual scene
+// window of dialogue examples, even when it occurs late in the work.
 fn group_masks(phrases: &HashMap<String, Support>, n: usize) -> Vec<u64> {
     let mut common = vec![0u8; n * n];
     let mut groups: Vec<_> = (0..n).map(|i| 1u64 << i).collect();
     for (text, s) in phrases {
-        if text.chars().count() < 5 || s.opening.count_ones() < 2 {
+        if text.chars().count() < 5 || s.context.count_ones() < 2 {
             continue;
         }
-        let mut bits = s.opening;
+        let mut bits = s.context;
         while bits != 0 {
             let i = bits.trailing_zeros() as usize;
             bits &= bits - 1;
@@ -222,20 +247,38 @@ struct Pattern {
     groups: u64,
 }
 
-fn extract(store: &MessageStore, seeds: &[u32]) -> (Vec<Pattern>, usize) {
+fn extract(
+    store: &MessageStore,
+    seeds: &[u32],
+    scenes: &[Scene],
+    dialogue: Option<&str>,
+) -> (Vec<Pattern>, usize) {
     let mut phrases = HashMap::<String, Support>::new();
     // Bound scratch space independently of page counts. Sample across a
     // long work instead of truncating all of its later chapters.
-    let quota = 120_000 / seeds.len().max(1);
-    for (i, id) in seeds.iter().enumerate() {
-        let rows = &store.by_article[id];
+    let count = seeds.len() + scenes.len();
+    let quota = 120_000 / count.max(1);
+    let sources = seeds
+        .iter()
+        .map(|&id| (id, None))
+        .chain(scenes.iter().map(|s| (s.article_id, Some(s.page))));
+    for (i, (id, center)) in sources.enumerate() {
+        let rows = &store.by_article[&id];
         let mut remaining = quota.min(12_000);
-        let stride = rows.len().div_ceil((remaining / 8).max(1)).max(1);
+        let stride = if center.is_some() {
+            1
+        } else {
+            rows.len().div_ceil((remaining / 8).max(1)).max(1)
+        };
         for index in rows.iter().step_by(stride) {
             if remaining == 0 {
                 break;
             }
             let index = index as usize;
+            let page = store.messages.location(index).1;
+            if center.is_some_and(|p| p.abs_diff(page) > 1) {
+                continue;
+            }
             let msg = store.message_at(index);
             if msg.correct < MIN_CONFIDENCE {
                 continue;
@@ -243,9 +286,11 @@ fn extract(store: &MessageStore, seeds: &[u32]) -> (Vec<Pattern>, usize) {
             let text = HangulConverter::keyboard_to_hangul(
                 &msg.message.chars().take(384).collect::<String>(),
             );
+            if dialogue.is_some_and(|q| text.contains(q)) {
+                continue;
+            }
             let chars: Vec<_> = text.chars().take(remaining).collect();
             remaining -= chars.len();
-            let opening = store.messages.location(index).1 < 4;
             for size in 3..=7 {
                 for window in chars.windows(size) {
                     // The legacy writer drops final ㅊ. Don't emit a query
@@ -257,17 +302,24 @@ fn extract(store: &MessageStore, seeds: &[u32]) -> (Vec<Pattern>, usize) {
                     {
                         continue;
                     }
-                    let s = phrases.entry(window.iter().collect()).or_default();
+                    let phrase: String = window.iter().collect();
+                    if dialogue.is_some_and(|q| q.contains(&phrase)) {
+                        continue;
+                    }
+                    let s = phrases.entry(phrase).or_default();
                     s.works |= 1 << i;
-                    if opening {
-                        s.opening |= 1 << i;
+                    if center == Some(page) {
+                        s.same_page |= 1 << i;
+                    }
+                    if center.is_some() || page < 4 {
+                        s.context |= 1 << i;
                     }
                     s.count += 1;
                 }
             }
         }
     }
-    let masks = group_masks(&phrases, seeds.len());
+    let masks = group_masks(&phrases, count);
     let group_count = masks.iter().copied().collect::<HashSet<_>>().len();
     let mut patterns: Vec<_> = phrases
         .into_iter()
@@ -372,9 +424,38 @@ fn frequencies(store: &MessageStore, works: &[Work], ac: &Matcher) -> Vec<u32> {
         )
 }
 
-fn select_terms(patterns: Vec<Pattern>, df: Vec<u32>, population: usize) -> Vec<Term> {
+// Test whether the expression recurs near the query in additional,
+// independent scenes. These works never contribute new phrases.
+fn corroborate(store: &MessageStore, scenes: &[Scene], ac: &Matcher) -> Vec<u32> {
+    let mut counts = vec![0; ac.ac.patterns_len()];
+    let mut last = vec![None; counts.len()];
+    for scene in scenes {
+        scan(
+            store,
+            &store.by_article[&scene.article_id],
+            ac,
+            |term, ix| {
+                if last[term] != Some(scene.article_id)
+                    && store.messages.location(ix as usize).1.abs_diff(scene.page) <= 1
+                {
+                    last[term] = Some(scene.article_id);
+                    counts[term] += 1;
+                }
+            },
+        );
+    }
+    counts
+}
+
+fn select_terms(
+    patterns: Vec<Pattern>,
+    df: Vec<u32>,
+    population: usize,
+    scene_count: usize,
+    validation: &[u32],
+) -> Vec<Term> {
     let mut terms = Vec::new();
-    for (p, work_count) in patterns.into_iter().zip(df) {
+    for (index, (p, work_count)) in patterns.into_iter().zip(df).enumerate() {
         let group_count = p.groups.count_ones();
         let seed_count = p.support.works.count_ones();
         if work_count <= seed_count || work_count as usize > (population / 10).clamp(10, 10_000) {
@@ -383,11 +464,33 @@ fn select_terms(patterns: Vec<Pattern>, df: Vec<u32>, population: usize) -> Vec<
         // A tiny local collection can have a phrase in every work. Keep
         // the weight positive so only an explicit zero disables a phrase.
         let idf = ((population + 1) as f64 / f64::from(work_count)).ln();
-        let importance = if group_count > 1 {
-            f64::from(group_count - 1)
+        let importance = if scene_count >= 8 {
+            // Reward independent local support. A single copied line should
+            // not win simply because it occurs in very few works.
+            // Exclude background phrases as common in arbitrary works as
+            // they are in the sampled windows.
+            if group_count < 2
+                || (population >= 1000
+                    && group_count as usize * population <= work_count as usize * scene_count)
+            {
+                continue;
+            }
+            let on_page = p.support.same_page.count_ones().min(group_count);
+            let support = f64::from(group_count - 1 + on_page);
+            let confirmation = validation
+                .get(index)
+                .map_or(1.0, |&n| (1.0 + f64::from(n)).ln());
+            if confirmation == 0.0 {
+                continue;
+            }
+            support * idf.min(5.0).sqrt() * confirmation
         } else {
-            0.25
-        } * idf.powi(2);
+            (if group_count > 1 {
+                f64::from(group_count - 1)
+            } else {
+                0.25
+            }) * idf.powi(2)
+        };
         terms.push((
             Term {
                 text: p.text,
@@ -420,6 +523,14 @@ fn select_terms(patterns: Vec<Pattern>, df: Vec<u32>, population: usize) -> Vec<
                 // The extractor emits only three-byte Hangul syllables.
                 s.contains(o)
                     || o.contains(s)
+                    // Short sliding windows often differ by only a particle
+                    // or one syllable. Retain one representative per stem.
+                    || (scene_count >= 8 && s.len().min(o.len()) == 9
+                        && s.char_indices().skip(1).any(|(end,_)| o.contains(&s[end-3..end+3])))
+                    || (scene_count > 0
+                        && (9..s.len().min(o.len()))
+                            .step_by(3)
+                            .any(|n| s.ends_with(&o[..n]) || o.ends_with(&s[..n])))
                     || (s.len().min(o.len()) >= 12
                         && (o[..9] == s[..9] || o[o.len() - 9..] == s[s.len() - 9..]))
             }) {
@@ -435,10 +546,99 @@ fn select_terms(patterns: Vec<Pattern>, df: Vec<u32>, population: usize) -> Vec<
     selected
 }
 
-fn analyze(store: &MessageStore, seeds: Vec<u32>) -> Result<Profile, Error> {
-    let (patterns, groups) = extract(store, &seeds);
+// Keep one high-confidence page per work. Exclude every direct hit from
+// recommendations, including works beyond the context sampling budget.
+fn find_scenes(
+    store: &MessageStore,
+    seeds: &[u32],
+    query: &str,
+) -> Result<(Vec<Scene>, HashSet<u32>), Error> {
+    let ac = matcher(std::iter::once(query))?;
+    let key = convert_query(query);
+    let mut hits: Vec<_> = store
+        .by_article
+        .par_iter()
+        .filter_map(|(&id, rows)| {
+            let mut best = None;
+            scan(store, rows, &ac, |_, index| {
+                let confidence = store.messages.key(index as usize).1;
+                let page = store.messages.location(index as usize).1;
+                let line = store.message_at(index as usize).message;
+                // With whitespace removed, middle-of-line matches may span
+                // unrelated words. Prefer a visible boundary when available.
+                let edge = line.starts_with(&key) || line.ends_with(&key);
+                if best.is_none_or(|(score, p, _)| {
+                    confidence > score || (confidence == score && page < p)
+                }) {
+                    best = Some((confidence, page, edge));
+                }
+            });
+            best.map(|(score, page, edge)| {
+                (
+                    (edge, score),
+                    Scene {
+                        article_id: id,
+                        page,
+                    },
+                )
+            })
+        })
+        .collect();
+    hits.sort_unstable_by(|(a, x), (b, y)| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.total_cmp(&a.1))
+            .then_with(|| y.article_id.cmp(&x.article_id))
+    });
+    let direct = hits.iter().map(|(_, s)| s.article_id).collect();
+    let mut seen_lines = HashSet::new();
+    let mut scenes = Vec::new();
+    for scene in hits
+        .into_iter()
+        .map(|(_, s)| s)
+        .filter(|s| seeds.binary_search(&s.article_id).is_err())
+    {
+        let mut lines = HashSet::new();
+        for ix in store.by_article[&scene.article_id].iter() {
+            let ix = ix as usize;
+            if store.messages.location(ix).1.abs_diff(scene.page) > 1 {
+                continue;
+            }
+            let (range, confidence) = store.messages.key(ix);
+            let line = range.bytes(&store.message_bytes);
+            if confidence >= MIN_CONFIDENCE && line.len() >= 18 {
+                lines.insert(line);
+            }
+        }
+        // Skip alternate editions before taking the sample so another
+        // independent context can use the slot.
+        if lines.intersection(&seen_lines).take(2).count() >= 2 {
+            continue;
+        }
+        seen_lines.extend(lines);
+        scenes.push(scene);
+        if scenes.len() + seeds.len() == MAX_SEEDS + 512 {
+            break;
+        }
+    }
+    Ok((scenes, direct))
+}
+
+fn analyze(
+    store: &MessageStore,
+    seeds: Vec<u32>,
+    dialogue: Option<String>,
+) -> Result<Profile, Error> {
+    let (mut scenes, direct) = match dialogue.as_deref() {
+        Some(query) => find_scenes(store, &seeds, query)?,
+        None => Default::default(),
+    };
+    let extra = scenes.split_off(scenes.len().min(MAX_SEEDS - seeds.len()));
+    let (patterns, groups) = extract(store, &seeds, &scenes, dialogue.as_deref());
     let mut profile = Profile {
         seeds,
+        dialogue,
+        scenes,
+        dialogue_count: direct.len(),
         records: store.messages.len(),
         groups,
         terms: vec![],
@@ -451,8 +651,19 @@ fn analyze(store: &MessageStore, seeds: Vec<u32>) -> Result<Profile, Error> {
     works.sort_unstable_by_key(|(_, r)| r.iter().next());
     let ac = matcher(patterns.iter().map(|p| p.text.as_str()))?;
     let counts = frequencies(store, &works, &ac);
+    let validation = if extra.len() >= MAX_SEEDS && profile.seeds.is_empty() {
+        corroborate(store, &extra, &ac)
+    } else {
+        Vec::new()
+    };
     drop(ac);
-    profile.terms = select_terms(patterns, counts, works.len());
+    profile.terms = select_terms(
+        patterns,
+        counts,
+        works.len(),
+        profile.scenes.len(),
+        &validation,
+    );
     if profile.terms.is_empty() {
         return Ok(profile);
     }
@@ -461,7 +672,7 @@ fn analyze(store: &MessageStore, seeds: Vec<u32>) -> Result<Profile, Error> {
     profile.candidates = works
         .par_iter()
         .filter_map(|&(id, rows)| {
-            if profile.seeds.binary_search(&id).is_ok() {
+            if profile.seeds.binary_search(&id).is_ok() || direct.contains(&id) {
                 return None;
             }
             let mut hits = Vec::<Hit>::new();
@@ -584,7 +795,7 @@ fn rank(
         weights: [0.0; MAX_TERMS],
         required: 0,
         min_matches,
-        nearby: request.nearby,
+        nearby: request.nearby.unwrap_or(profile.dialogue.is_some()),
     };
     let mut tweaks: HashMap<_, _> = request.adjustments.iter().map(|a| (&a.text, a)).collect();
     if tweaks.len() != request.adjustments.len() {
@@ -615,6 +826,28 @@ fn rank(
     hits.sort_unstable_by(|(a, x), (b, y)| {
         y.score.total_cmp(&x.score).then_with(|| b.id.cmp(&a.id))
     });
+    if profile.dialogue.is_some() {
+        // Group alternate editions by the strongest evidence and its
+        // neighbors, before pagination. Page numbers can differ by edition.
+        let mut seen = HashSet::new();
+        hits.retain(|(work, range)| {
+            let strongest = work.hits[range.start..range.end]
+                .iter()
+                .max_by(|a, b| {
+                    scoring.weights[a.term as usize].total_cmp(&scoring.weights[b.term as usize])
+                })
+                .unwrap();
+            let index = strongest.index as usize;
+            let line = |i: usize| {
+                if i >= store.messages.len() || store.messages.location(i).0 != work.id {
+                    return &[][..];
+                }
+                store.messages.key(i).0.bytes(&store.message_bytes)
+            };
+            let key = (line(index.wrapping_sub(1)), line(index), line(index + 1));
+            key.0.len() + key.1.len() + key.2.len() < 36 || seen.insert(key)
+        });
+    }
     let total = hits.len();
     let results = hits
         .into_iter()

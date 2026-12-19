@@ -1,5 +1,5 @@
 import { useRef, useEffect, useMemo, useCallback, useState } from 'react';
-import { Outlet, useSearchParams, useLocation } from 'react-router';
+import { Outlet, useSearchParams, useLocation, useNavigationType } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { Sidebar } from './Sidebar';
@@ -23,6 +23,7 @@ export function AppShell() {
   const useCompactShell = isMobile || isTablet;
   const { t } = useTranslation();
   const location = useLocation();
+  const navigationType = useNavigationType();
   const [searchParams, setSearchParams] = useSearchParams();
   const query = searchParams.get('q') || '';
   const dateRange = {
@@ -82,6 +83,10 @@ export function AppShell() {
     const content = contentRef.current;
     if (!content) return;
 
+    if (navigationType !== 'POP' && location.state?.keepScroll) {
+      sessionStorage.setItem('scroll:' + location.key, String(content.scrollTop));
+      return;
+    }
     const saved = sessionStorage.getItem(`scroll:${location.key}`);
     const target = saved ? parseInt(saved) : 0;
 
@@ -122,7 +127,7 @@ export function AppShell() {
       observer?.disconnect();
       isRestoringRef.current = false;
     };
-  }, [location.key]);
+  }, [location.key, navigationType]);
 
   const showSearchBar = location.pathname === '/';
   const enableShellSearch = showSearchBar;

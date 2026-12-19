@@ -42,18 +42,22 @@ export async function getMessageSearchStatus(
   return data;
 }
 
+export type HistoryScope = 'message' | 'recommend';
+const historyPath = { message: '/message-search/history', recommend: '/message-search/recommend/history' };
+
 export async function fetchMessageSearchHistory(
+  scope: HistoryScope,
   query: string,
   limit?: number,
 ): Promise<MessageSearchHistoryResponse> {
-  const { data } = await api.get<MessageSearchHistoryResponse>('/message-search/history', {
+  const { data } = await api.get<MessageSearchHistoryResponse>(historyPath[scope], {
     params: { q: query, ...(limit === undefined ? {} : { limit }) },
   });
   return data;
 }
 
-export async function recordMessageSearchHistory(query: string): Promise<void> {
-  await api.post('/message-search/history', { query });
+export async function recordMessageSearchHistory(scope: HistoryScope, query: string): Promise<void> {
+  await api.post(historyPath[scope], { query });
 }
 
 export async function scopedMessageSearch(query: string, mode: MessageSearchMode, ids: number[], limit: number, baseUrl: string, signal?: AbortSignal): Promise<MessageSearchResponse> {

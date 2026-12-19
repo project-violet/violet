@@ -5,7 +5,7 @@ import styles from './WorkThumbnail.module.css';
 
 interface WorkThumbnailProps {
   articleId: number;
-  size?: 'graph' | 'activity';
+  size?: 'graph' | 'activity' | 'compact';
 }
 
 export function WorkThumbnail({ articleId, size = 'graph' }: WorkThumbnailProps) {

@@ -68,6 +68,26 @@
   text-transform: capitalize;
 }
 
+.info[data-compact] .meta {
+  gap: var(--spacing-xs);
+  font-size: .7rem;
+  white-space: nowrap;
+}
+
+.info[data-compact] .articleId {
+  flex-shrink: 0;
+  opacity: .75;
+}
+
+.info[data-compact] .meta > span:not(.articleId) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.info[data-compact] .lang {
+  display: none;
+}
+
 .downloadBtn {
   position: absolute;
   top: 8px;

@@ -10,6 +10,7 @@ export interface TermAdjustment {
 
 export interface RecommendationRequest {
   ids: number[];
+  dialogue?: string;
   excludeIds: number[];
   method: RecommendationMethod;
   nearby: boolean;
@@ -41,7 +42,14 @@ export interface RecommendedWork {
   matches: RecommendationMatch[];
 }
 
+export interface RecommendationScene {
+  articleId: number;
+  page: number;
+}
+
 export interface RecommendationResponse {
+  scenes: RecommendationScene[];
+  dialogueCount: number;
   corpusSize: number;
   missingIds: number[];
   seedGroups: number;

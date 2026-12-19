@@ -157,51 +157,64 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (match) => `\\${match}`);
 }
 
-messageSearchRouter.get('/history', (req, res) => {
-  const q = ((req.query.q as string) || '').trim();
-  const parsedLimit = parseInt(req.query.limit as string);
-  const limit = Number.isFinite(parsedLimit)
-    ? Math.max(1, Math.min(5_000, parsedLimit))
-    : null;
-  const db = getUserDb();
+function isDialogue(value: unknown): value is string {
+  return typeof value === 'string' && /^[가-힣]{2,100}$/.test(value.replace(/\s/g, ''));
+}
 
-  const baseSql = `SELECT Query as query, SearchCount as searchCount, LastSearchedAt as lastSearchedAt
-    FROM MessageSearchHistory`;
-  const whereSql = q ? ` WHERE Query COLLATE NOCASE LIKE ? ESCAPE '\\'` : '';
-  const limitSql = limit === null ? '' : ' LIMIT ?';
-  const params = q ? [`%${escapeLike(q)}%`] : [];
-  if (limit !== null) params.push(String(limit));
+function registerHistory(path: string, table: 'MessageSearchHistory' | 'RecommendationSearchHistory') {
+  messageSearchRouter.get(path, (req, res) => {
+    const q = ((req.query.q as string) || '').trim();
+    const parsedLimit = parseInt(req.query.limit as string);
+    const limit = Number.isFinite(parsedLimit)
+      ? Math.max(1, Math.min(5_000, parsedLimit))
+      : null;
+    const db = getUserDb();
 
-  const rows = db
-    .prepare(`${baseSql}${whereSql} ORDER BY LastSearchedAt DESC${limitSql}`)
-    .all(...params);
+    const baseSql = `SELECT Query as query, SearchCount as searchCount, LastSearchedAt as lastSearchedAt
+      FROM ${table}`;
+    const whereSql = q ? ` WHERE Query COLLATE NOCASE LIKE ? ESCAPE '\\'` : '';
+    const limitSql = limit === null ? '' : ' LIMIT ?';
+    const params = q ? [`%${escapeLike(q)}%`] : [];
+    if (limit !== null) params.push(String(limit));
 
-  const response: MessageSearchHistoryResponse = {
-    items: rows as MessageSearchHistoryResponse['items'],
-  };
-  res.json(response);
-});
+    const rows = db
+      .prepare(`${baseSql}${whereSql} ORDER BY LastSearchedAt DESC${limitSql}`)
+      .all(...params);
 
-messageSearchRouter.post('/history', (req, res) => {
-  const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    const response: MessageSearchHistoryResponse = {
+      items: rows as MessageSearchHistoryResponse['items'],
+    };
+    res.json(response);
+  });
 
-  if (!query) {
-    res.status(400).json({ error: 'Request body "query" is required.' });
-    return;
-  }
+  messageSearchRouter.post(path, (req, res) => {
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
 
-  const db = getUserDb();
-  const now = new Date().toISOString();
-  db.prepare(
-    `INSERT INTO MessageSearchHistory (Query, SearchCount, LastSearchedAt)
-     VALUES (?, 1, ?)
-     ON CONFLICT(Query) DO UPDATE SET
-       SearchCount = SearchCount + 1,
-       LastSearchedAt = excluded.LastSearchedAt`,
-  ).run(query, now);
+    if (table === 'RecommendationSearchHistory' && !isDialogue(query)) {
+      res.status(400).json({ error: 'Invalid dialogue.' });
+      return;
+    }
+    if (!query) {
+      res.status(400).json({ error: 'Request body "query" is required.' });
+      return;
+    }
 
-  res.json({ ok: true });
-});
+    const db = getUserDb();
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO ${table} (Query, SearchCount, LastSearchedAt)
+       VALUES (?, 1, ?)
+       ON CONFLICT(Query) DO UPDATE SET
+         SearchCount = SearchCount + 1,
+         LastSearchedAt = excluded.LastSearchedAt`,
+    ).run(query, now);
+
+    res.json({ ok: true });
+  });
+}
+
+registerHistory('/history', 'MessageSearchHistory');
+registerHistory('/recommend/history', 'RecommendationSearchHistory');
 
 messageSearchRouter.get('/', async (req, res) => {
   const q = ((req.query.q as string) || '').trim();
@@ -406,6 +419,14 @@ const validPhrase = (text: unknown) => typeof text === 'string' && /^[가-힣]{3
 
 function validRecommendations(data: RecommendationResponse, input: RecommendationRequest): boolean {
   const hidden = new Set([...input.ids, ...input.excludeIds]);
+  if (input.dialogue !== undefined) {
+    if (!Array.isArray(data?.scenes) || data.scenes.length + input.ids.length > 64
+      || !Number.isInteger(data.dialogueCount) || data.dialogueCount < data.scenes.length) return false;
+    for (const scene of data.scenes) {
+      if (!validId(scene?.articleId) || !Number.isInteger(scene.page) || scene.page < 0) return false;
+      hidden.add(scene.articleId);
+    }
+  }
   return Number.isInteger(data?.corpusSize) && Number.isInteger(data.seedGroups)
     && Number.isFinite(data.elapsedMs) && typeof data.reused === 'boolean'
     && Array.isArray(data.missingIds) && data.missingIds.every(id => input.ids.includes(id))
@@ -427,7 +448,16 @@ messageSearchRouter.post('/recommend', async (req, res) => {
   const { baseUrl: requested, ids, excludeIds, method, nearby, minMatches, offset, limit, adjustments } = req.body ?? {};
   const baseUrl = normalizeBaseUrl(requested);
   const input: RecommendationRequest = { ids, excludeIds, method, nearby, minMatches, offset, limit, adjustments };
-  if (!baseUrl || !Array.isArray(input.ids) || input.ids.length < 1 || input.ids.length > 64
+  const dialogue = req.body?.dialogue;
+  if (dialogue !== undefined) {
+    if (!isDialogue(dialogue)) {
+      res.status(400).json({ code: 'INVALID_RECOMMENDATION' });
+      return;
+    }
+    input.dialogue = dialogue;
+  }
+  if (!baseUrl || !Array.isArray(input.ids) || (!input.ids.length && !input.dialogue)
+    || input.ids.length > (input.dialogue ? 63 : 64)
     || !input.ids.every(validId) || !Array.isArray(input.excludeIds) || input.excludeIds.length > 5000
     || !input.excludeIds.every(validId) || !['distinctive', 'coverage'].includes(input.method)
     || typeof input.nearby !== 'boolean' || !Number.isSafeInteger(input.offset) || input.offset < 0

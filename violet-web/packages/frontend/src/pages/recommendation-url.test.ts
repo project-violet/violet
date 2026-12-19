@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { initial, readRecommendationUrl, recommendationUrl, type Display } from './recommendation-url';
+
+const display: Display = {
+  view: 'compact', width: 350, zoom: false, panel: true, seedsOpen: true,
+  selected: { 145: '다녀올게' }, unfolded: [145],
+};
+const defaults = { view: 'gallery', width: 380, zoom: true } as const;
+
+test('a shared recommendation preserves the request, scene and view across devices', () => {
+  const input = {
+    ...initial, dialogue: '내일 만나', ids: [42, 7], offset: 24, minMatches: 2, method: 'coverage' as const,
+    adjustments: [{ text: '다녀올게', weight: 0.5, required: true }, { text: '산책하자', weight: 0, required: false }],
+    excludeIds: [843, 344],
+  };
+  const { search, hash } = recommendationUrl(input, display);
+  assert.equal(new URLSearchParams(search).get('page'), '3');
+  assert.deepEqual(readRecommendationUrl(search, hash, defaults), { input, display });
+  assert.deepEqual(recommendationUrl(initial, display), { search: '', hash: '' });
+});
+
+test('a dialogue link uses dialogue defaults and discards invalid overrides', () => {
+  const { input, display } = readRecommendationUrl('?q=안녕&page=-2&min=99&view=bad&width=0&ids=4,4,-5&term=안녕:5&exclude=4,6', '', defaults);
+  assert.deepEqual(input, { ...initial, dialogue: '안녕', nearby: true, ids: [4], excludeIds: [6] });
+  assert.equal(display.width, 380);
+  assert.equal(display.view, 'gallery');
+});
+
+test('large exclusion lists survive a copy without bloating the HTTP request', () => {
+  const input = { ...initial, ids: [6000], excludeIds: Array.from({ length: 5000 }, (_, i) => i + 1) };
+  const { search, hash } = recommendationUrl(input, display);
+  assert.ok(search.length < 500);
+  assert.deepEqual(readRecommendationUrl('?' + search, '#' + hash, defaults).input, input);
+});
