@@ -31,6 +31,8 @@ var gg = {
 				t.Fatalf("referer = %q", got)
 			}
 			_, _ = w.Write([]byte(`var galleryinfo = {"id":123,"files":[{"hash":"` + hashA + `","name":"001.jpg","hasavif":1,"haswebp":1},{"hash":"` + hashB + `","name":"002.png","hasavif":0,"haswebp":1}]};`))
+		case "/galleries/124.js":
+			_, _ = w.Write([]byte(`var galleryinfo = {"id":123,"files":[]};`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -58,6 +60,9 @@ var gg = {
 	}
 	if files[0].URL == "" || files[1].URL == "" {
 		t.Fatalf("empty URLs: %+v", files)
+	}
+	if _, err := resolver.ResolveFiles(context.Background(), "124"); err == nil || err.Error() != "gallery ID mismatch: requested 124, got 123" {
+		t.Fatalf("wrong gallery accepted or unexpected error: %v", err)
 	}
 }
 

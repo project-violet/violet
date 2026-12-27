@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import json
 import subprocess
 import time
 
@@ -44,6 +45,7 @@ def download_work_go(
     max_pages: int,
     progress: Progress,
     trace_tid: str = "download-go",
+    resume: bool = False,
 ) -> DownloadResult:
     t0 = time.perf_counter()
     target_dir = os.path.abspath(os.path.join(output_root, work_id))
@@ -78,7 +80,10 @@ def download_work_go(
         file_retries=file_retries,
         max_pages=max_pages,
     )
+    if resume and not force:
+        cmd.append("-resume")
     progress.set_download_active(work_id, existing_files, expected_files)
+    result = None
     try:
         result = subprocess.run(
             cmd,
@@ -129,6 +134,13 @@ def download_work_go(
             error=str(exc),
         )
 
+    if resume and result is not None:
+        for line in result.stdout.splitlines():
+            if line.startswith("METRICS "):
+                try:
+                    download.metrics = json.loads(line[8:])
+                except ValueError:
+                    pass
     progress.finish_download(download)
     trace_writer.TRACE.complete(
         f"download_go-{work_id}",

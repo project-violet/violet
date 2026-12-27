@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 
 
 SUPPORTED_EXTS = {".webp", ".avif", ".png", ".jpg", ".jpeg", ".bmp", ".tiff"}
@@ -94,6 +95,15 @@ def get_sorted_images(article_dir: str) -> list[tuple[int, str]]:
 def save_ocr_result(result: dict, output_dir: str) -> str:
     os.makedirs(output_dir, exist_ok=True)
     output_path = os.path.join(output_dir, f"{result['articleId']}.json")
-    with open(output_path, "w", encoding="utf-8") as output:
-        json.dump(result, output, ensure_ascii=False, indent=2)
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=output_dir, mode="w", encoding="utf-8", delete=False
+        ) as output:
+            temp_path = output.name
+            json.dump(result, output, ensure_ascii=False, indent=2)
+        os.replace(temp_path, output_path)
+    finally:
+        if temp_path is not None and os.path.exists(temp_path):
+            os.unlink(temp_path)
     return output_path

@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="ko">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>Violet · OCR 모니터</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #0e1016;
+      color: #f4f5fc;
+      font:
+        14px/1.55 "Segoe UI",
+        "Malgun Gothic",
+        sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    main {
+      max-width: 1120px;
+      margin: auto;
+      padding: 26px 28px;
+    }
+    header,
+    .row,
+    .metric {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    header {
+      border-bottom: 1px solid #292c39;
+      padding-bottom: 19px;
+      margin-bottom: 28px;
+    }
+    strong {
+      font-size: 19px;
+      letter-spacing: -0.4px;
+    }
+    i {
+      display: inline-block;
+      vertical-align: middle;
+      width: 25px;
+      height: 25px;
+      margin-right: 10px;
+      background: linear-gradient(120deg, #e4d5ff, #9067ef);
+      clip-path: polygon(
+        0 8%,
+        35% 8%,
+        50% 53%,
+        66% 8%,
+        100% 8%,
+        64% 94%,
+        36% 94%
+      );
+    }
+    h1 {
+      font-size: 26px;
+      margin: 0;
+      letter-spacing: -1.2px;
+    }
+    h2 {
+      font-size: 15px;
+      margin: 0 0 15px;
+    }
+    small,
+    .dim,
+    header span {
+      color: #9da5bc;
+      font-size: 13px;
+    }
+    #live {
+      color: #72e0cc;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.6fr 1fr;
+      gap: 16px;
+      margin-top: 16px;
+    }
+    section {
+      background: #171a23;
+      border: 1px solid #2a2f3e;
+      border-radius: 16px;
+      padding: 22px;
+      min-width: 0;
+    }
+    .big {
+      font-size: 39px;
+      font-weight: 650;
+      letter-spacing: -1px;
+      line-height: 1.3;
+    }
+    .big span {
+      color: #98a1b8;
+      font-size: 19px;
+      font-weight: 400;
+    }
+    .purple {
+      color: #c5acff;
+    }
+    .green {
+      color: #6bdac9;
+    }
+    .track {
+      height: 9px;
+      background: #303443;
+      border-radius: 6px;
+      margin: 17px 0;
+      overflow: hidden;
+    }
+    .track div {
+      height: 100%;
+      background: #b79af9;
+      border-radius: 6px;
+      transition: width 0.5s;
+    }
+    .track.d div {
+      background: #61d7c3;
+    }
+    .metric {
+      padding: 9px 0;
+      border-bottom: 1px solid #2b2e3c;
+    }
+    .metric:last-child {
+      border: 0;
+    }
+    b {
+      font-weight: 600;
+    }
+    #phase {
+      background: #282138;
+      color: #d6beff;
+      padding: 6px 13px;
+      border-radius: 8px;
+    }
+    svg {
+      display: block;
+      width: 100%;
+      height: 152px;
+      margin-top: 10px;
+      background: repeating-linear-gradient(
+        0deg,
+        #303443 0 1px,
+        transparent 1px 38px
+      );
+    }
+    .num {
+      font:
+        600 21px "Segoe UI",
+        sans-serif;
+    }
+    #events {
+      max-height: 280px;
+      overflow: auto;
+    }
+    .evt {
+      display: grid;
+      grid-template-columns: 80px 1fr 1fr 1fr;
+      gap: 10px;
+      border-top: 1px solid #292e3b;
+      padding: 9px 0;
+    }
+    .evt :last-child {
+      text-align: right;
+    }
+    #errors {
+      color: #f5b09b;
+    }
+    @media (max-width: 720px) {
+      .grid {
+        grid-template-columns: 1fr;
+      }
+      main {
+        padding: 16px;
+      }
+      section {
+        padding: 16px;
+      }
+      .big {
+        font-size: 31px;
+      }
+      h1 {
+        font-size: 21px;
+      }
+      .row {
+        flex-wrap: wrap;
+      }
+      .evt {
+        grid-template-columns: 65px 1fr 1fr auto;
+        font-size: 12px;
+      }
+      header span {
+        font-size: 11px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <strong><i></i>Violet <span>　/　OCR 모니터</span></strong
+      ><span id="live">연결 중</span>
+    </header>
+    <div class="row">
+      <h1>대사 데이터 갱신</h1>
+      <b id="phase">상태 확인 중</b>
+    </div>
+    <div class="grid">
+      <section>
+        <h2>전체 OCR 완료</h2>
+        <div class="row">
+          <div class="big" id="total"></div>
+          <b class="purple num" id="pct"></b>
+        </div>
+        <div class="track"><div id="bar"></div></div>
+        <div class="row dim" id="pages"></div>
+        <div id="detail"></div>
+      </section>
+      <section>
+        <h2>시험 배치 <span id="sample" class="dim"></span></h2>
+        <div id="test"></div>
+      </section>
+    </div>
+    <div class="grid">
+      <section>
+        <div class="row">
+          <h2>페이지 처리 속도</h2>
+          <small>최근 60초 평균</small>
+        </div>
+        <div class="row" id="speed"></div>
+        <svg viewBox="0 0 560 152" preserveAspectRatio="none">
+          <path id="down" fill="none" stroke="#61d7c3" stroke-width="2.5" />
+          <path id="up" fill="none" stroke="#b79af9" stroke-width="2.5" />
+        </svg>
+        <div class="row dim"><span id="ago"></span><span>현재</span></div>
+        <div id="activity"></div>
+      </section>
+      <section>
+        <h2>실행 환경</h2>
+        <div id="machine"></div>
+        <div id="errors"></div>
+      </section>
+    </div>
+    <section style="margin-top: 16px">
+      <div class="row">
+        <h2>최근 처리 기록</h2>
+        <small>작품 번호 · 단계 · 페이지</small>
+      </div>
+      <div id="events" class="dim"></div>
+    </section>
+  </main>
+  <script>
+    const $ = (s) => document.getElementById(s),
+      n = (v) => Number(v).toLocaleString("ko-KR"),
+      put = (k, s) => ($(k).innerHTML = s),
+      metric = (k, v) =>
+        '<div class="metric"><span class="dim">' +
+        k +
+        "</span><b>" +
+        v +
+        "</b></div>",
+      pct = (v, t) => ((100 * v) / (t || 1)).toFixed(2) + "%",
+      bar = (v, t, c) =>
+        '<div class="track ' +
+        c +
+        '"><div style="width:' +
+        pct(v, t) +
+        '"></div></div>',
+      tm = (t) =>
+        new Date(t * 1000).toLocaleTimeString("ko-KR", { hour12: false });
+    async function update() {
+      try {
+        const a = await (await fetch("/status", { cache: "no-store" })).json(),
+          s = a.state,
+          g = a.gpu,
+          priorityTag = (id) => s.priority?.active.includes(id) ? '<span class="green">우선</span> ' : "",
+          h = a.history;
+        if (!a.ts || Date.now() / 1000 - a.ts > 15) throw Error();
+        $("sample").closest("section").hidden = !a.sample;
+        $("total").closest("section").style.gridColumn = a.sample ? "" : "1 / -1";
+        put("live", "●　" + tm(a.ts) + " 갱신");
+        put(
+          "phase",
+          {
+            sample: "시험 다운로드",
+            bench: "OCR 성능 시험",
+            checked: "시험 완료",
+            running: "전체 처리 중",
+            finished: "실행 종료",
+            paused: "일시 정지",
+            stale: "작업 신호 없음",
+            error: "작업 오류",
+            waiting: "서버 준비 중",
+          }[s.phase] || "대기 중",
+        );
+        put(
+          "total",
+          n(a.completed) + " <span>/ " + n(a.total) + " 작품</span>",
+        );
+        put("pct", pct(a.completed, a.total));
+        $("bar").style.width = pct(a.completed, a.total);
+        put(
+          "pages",
+          "<span>" +
+            n(a.ocr) +
+            " / " +
+            n(a.pages) +
+            " 페이지</span><span>대사 " +
+            n(a.dialogues) +
+            "개</span>",
+        );
+        put(
+          "detail",
+          metric(
+            "다운로드 확보",
+            n(a.fetched) + "작품 · " + n(a.dl) + "페이지",
+          ) + (s.avoided ? metric("중복 다운로드 절감", n(s.avoided) + "페이지") : "") +
+          (s.priority ? metric("우선 처리 · OCR 저장", n(s.priority.done) + " / " + n(s.priority.total) + "작품") : "") +
+          metric("미완료 중 실패", n(a.failures) + "작품"),
+        );
+        put("sample", " · " + n(a.sp) + "페이지");
+        put(
+          "test",
+          metric("다운로드", a.sd + " / " + a.sample) +
+            bar(a.sd, a.sample, "d") +
+            metric("OCR 저장", a.so + " / " + a.sample) +
+            bar(a.so, a.sample, "") +
+            (s.tests
+              ? metric("비교 시험 · 기존 / 개선", s.tests.join(" / ")) +
+                (s.phase === "bench"
+                  ? metric(
+                      s.tests[1] ? "개선 코드" : "기존 코드",
+                      n(
+                        Object.values(s.benchmarks || {}).reduce(
+                          (sum, x) => sum + x[0],
+                          0,
+                        ),
+                      ) +
+                        " / " +
+                        n(a.sp) +
+                        "쪽",
+                    )
+                  : "")
+              : s.comparison
+                ? metric(
+                    "기존 → 개선 · 쪽/초",
+                    s.comparison.map((v) => Number(v).toFixed(1)).join(" → "),
+                  )
+                : ""),
+        );
+        put(
+          "speed",
+          ["다운로드", "OCR"]
+            .map(
+              (v, i) =>
+                '<span class="' +
+                (i ? "purple" : "green") +
+                '">' +
+                v +
+                '　<b class="num">' +
+                Math.max(0, a.rates[i]).toFixed(1) +
+                "</b> 쪽/초</span>",
+            )
+            .join(""),
+        );
+        const series = [1, 2].map((k) =>
+            h.map((r, i) => {
+              const q = h[Math.max(i - 4, 0)];
+              return Math.max(0, (r[k] - q[k]) / Math.max(1, r[0] - q[0]));
+            }),
+          ),
+          peak = Math.max(1, ...series.flat());
+        series.forEach((arr, k) =>
+          $(k ? "up" : "down").setAttribute(
+            "d",
+            arr
+              .map(
+                (v, i) =>
+                  (i ? "L" : "M") +
+                  (560 * i) / Math.max(1, h.length - 1) +
+                  "," +
+                  (150 - (v * 146) / peak),
+              )
+              .join(" "),
+          ),
+        );
+        put("ago", Math.round(a.ts - h[0][0]) + "초 전");
+        put(
+          "activity",
+          (s.live
+            ? metric(
+                "동시 작업 설정",
+                s.workWorkers + "작품 × " + s.fileWorkers + "파일",
+              ) +
+              (s.spacingMs != null ? metric("작품별 요청 간격", s.spacingMs + " ms") : "") +
+              (s.activity ? metric("현재 동시 요청 / 최대 워커", s.activity.active + " / " + (s.workWorkers * s.fileWorkers)) +
+                metric("최대 동시 요청 기록", s.activity.peak + "개") +
+                metric("OCR 워커", s.ocrWorkers + "개") : "") +
+              (s.imageHTTP && s.imageHTTP !== "default"
+                ? metric("이미지 전송 설정", "HTTP/" + s.imageHTTP) : "") +
+              (s.queued != null ? metric("다운로드 완료 · OCR 대기", n(s.queued) + "작품") : "") +
+              Object.entries(s.live)
+                .map(([id, v]) => metric(priorityTag(id) + "다운로드 #" + id, v.join(" / ")))
+                .join("") +
+              metric(
+                "최근 20건 · 응답",
+                Object.entries(s.statuses)
+                  .map(([k, v]) => k + " × " + n(v))
+                  .join(" · ") || "수집 중",
+              )
+            : a.active
+              ? metric(
+                  "다운로드 #" + a.active[0],
+                  a.active.slice(1).join(" / "),
+                )
+              : "") +
+            Object.entries(s.ocr || {})
+              .map(([id, v]) => metric(priorityTag(id) + "OCR #" + id, v.join(" / ")))
+              .join(""),
+        );
+        put(
+          "machine",
+          metric(
+            "TurboOCR",
+            a.ready
+              ? '<span class="green">준비 완료</span>'
+              : "준비 중 또는 오프라인",
+          ) +
+            (a.engines || s.engines || [])
+              .map((e) => {
+                const elapsed = Math.max(
+                  0,
+                  Math.floor((e.end || a.ts) - e.start),
+                );
+                const label = {
+                  det: "문자 검출",
+                  rec: "한국어 인식",
+                  cls: "각도 분류",
+                }[e.name];
+                return metric(
+                  label + " 엔진",
+                  e.end || !a.ready
+                    ? (e.end ? "완료 · " : "빌드 중 · ") +
+                        Math.floor(elapsed / 60) +
+                        "분 " +
+                        (elapsed % 60) +
+                        "초"
+                    : "준비 완료",
+                );
+              })
+              .join("") +
+            metric("GPU", g ? g[0].replace("NVIDIA GeForce ", "") : "—") +
+            metric("GPU 사용률", g ? g[1] + "%" : "—") +
+            metric("GPU 메모리", g ? n(g[2]) + " / " + n(g[3]) + " MiB" : "—") +
+            metric("디스크 여유", a.free + " GiB"),
+        );
+        $("errors").textContent = Object.entries(a.errors)
+          .map(([k, v]) => k + " " + v + "건")
+          .join(" · ");
+        put(
+          "events",
+          a.recent
+            .map(
+              (r) =>
+                '<div class="evt"><span>' +
+                tm(r.time) +
+                "</span><b>#" +
+                r.id +
+                '</b><span class="' +
+                (r.stage == "done" ? "purple" : "green") +
+                '">' +
+                { done: "OCR 완료", download: "다운로드", failed: "실패" }[
+                  r.stage
+                ] +
+                "</span><span>" +
+                n(r.pages) +
+                "쪽</span></div>",
+            )
+            .join("") || "첫 처리 기록을 기다리고 있습니다.",
+        );
+      } catch (e) {
+        $("live").textContent = "연결 확인 중";
+      } finally {
+        setTimeout(update, 2500);
+      }
+    }
+    update();
+  </script>
+</html>

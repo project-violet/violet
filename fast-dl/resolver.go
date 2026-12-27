@@ -76,6 +76,13 @@ func (r *HitomiResolver) ResolveFiles(ctx context.Context, id string) ([]FileRef
 	if _, err := vm.RunString(galleryInfo); err != nil {
 		return nil, err
 	}
+	actualID, err := vm.RunString("String(galleryinfo.id)")
+	if err != nil {
+		return nil, err
+	}
+	if actualID.String() != id {
+		return nil, fmt.Errorf("gallery ID mismatch: requested %s, got %s", id, actualID.String())
+	}
 
 	value, ok := goja.AssertFunction(vm.Get("hitomi_get_image_list"))
 	if !ok {
