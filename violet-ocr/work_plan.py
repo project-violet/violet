@@ -36,6 +36,7 @@ class DownloadResult:
     returncode: int = 0
     error: str | None = None
     page_limit_skipped: bool = False
+    metrics: dict | None = None
 
 
 @dataclass
@@ -313,9 +314,9 @@ def progress_printer(progress: Progress, interval: float) -> None:
             print(line, flush=True)
 
 
-def write_failure(work_id: str, stage: str, error: str | None) -> None:
-    os.makedirs(os.path.dirname(FAILED_IDS_PATH), exist_ok=True)
-    with open(FAILED_IDS_PATH, "a", encoding="utf-8", newline="\n") as output:
+def write_failure(work_id: str, stage: str, error: str | None, path: str = FAILED_IDS_PATH) -> None:
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "a", encoding="utf-8", newline="\n") as output:
         json.dump(
             {
                 "id": work_id,

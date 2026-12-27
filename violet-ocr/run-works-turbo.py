@@ -29,6 +29,11 @@ from urllib.parse import urlencode, urlparse
 
 from PIL import Image
 
+try:
+    import cv2
+except (ImportError, OSError):
+    cv2 = None
+
 import fast_dl_runner
 import ocr_common
 import trace_writer
@@ -100,7 +105,7 @@ class TurboOcrClient:
     def _post_json(
         self,
         endpoint: str,
-        body: bytes,
+        body: bytes | memoryview,
         headers: dict[str, str],
         trace: "TraceRecorder | None" = None,
     ) -> dict:
@@ -214,6 +219,8 @@ class TurboOcrClient:
                         "request_bytes": len(body),
                     },
                 )
+            if max(width, height) > 16384 or len(body) > 100_000_000:
+                return self._recognize_tiles(body, width, height, headers, trace)
             data = self._post_json("/ocr/pixels", body, headers, trace)
         else:
             size_start = time.perf_counter()
@@ -257,6 +264,40 @@ class TurboOcrClient:
                 },
             )
         return width, height, texts, data
+
+    def _recognize_tiles(self, body, width, height, headers, trace):
+        # Keep boxes whose centers belong to the tile's non-overlapping core.
+        # The margin supplies context on both sides of a seam.
+        import numpy as np
+
+        side, margin = 3072, 160
+        pixels = np.frombuffer(body, dtype=np.uint8).reshape(height, width, 3)
+        texts = []
+        for y in range(0, height, side):
+            for x in range(0, width, side):
+                left, top = max(0, x - margin), max(0, y - margin)
+                tile = np.ascontiguousarray(
+                    pixels[top : y + side + margin, left : x + side + margin]
+                )
+                h, w = tile.shape[:2]
+                data = self._post_json(
+                    "/ocr/pixels", memoryview(tile).cast("B"),
+                    {**headers, "X-Width": str(w), "X-Height": str(h)}, trace,
+                )
+                if is_fatal_empty_turboocr_response(data):
+                    raise FatalTurboOcrError("TurboOCR returned zero inference time on a tile")
+                for item in turbo_results_to_texts(data, self.config.threshold):
+                    a, b, c, d = item["bbox"]
+                    if not (
+                        x <= left + (a + c) / 2 < x + side
+                        and y <= top + (b + d) / 2 < y + side
+                    ):
+                        continue
+                    item["bbox"] = [a + left, b + top, c + left, d + top]
+                    if "poly" in item:
+                        item["poly"] = [[u + left, v + top] for u, v in item["poly"]]
+                    texts.append(item)
+        return width, height, texts, {"tiled": True}
 
 
 def _parse_retry_after(value: str | None, fallback: float) -> float:
@@ -315,7 +356,7 @@ def read_image_as_bgr(
     trace: "TraceRecorder | None" = None,
     avif_decoder: str = "auto",
     imagecodecs_numthreads: int = 1,
-) -> tuple[bytes, int, int, int]:
+) -> tuple[bytes | memoryview, int, int, int]:
     decoder = resolve_avif_decoder(path, avif_decoder)
     if decoder == "imagecodecs":
         return read_avif_as_bgr_imagecodecs(path, trace, imagecodecs_numthreads)
@@ -359,13 +400,14 @@ def read_avif_as_bgr_imagecodecs(
     path: str,
     trace: "TraceRecorder | None",
     numthreads: int,
-) -> tuple[bytes, int, int, int]:
+) -> tuple[bytes | memoryview, int, int, int]:
     imagecodecs = load_imagecodecs()
     if imagecodecs is None:
         raise RuntimeError("imagecodecs AVIF decoder is not importable")
     encoded = Path(path).read_bytes()
     decode_start = time.perf_counter()
-    image = imagecodecs.avif_decode(encoded, numthreads=max(1, numthreads))
+    # One OCR page per file, matching the Pillow path for animated inputs.
+    image = imagecodecs.avif_decode(encoded, index=0, numthreads=max(1, numthreads))
     height, width = int(image.shape[0]), int(image.shape[1])
     if trace is not None:
         trace.complete(
@@ -383,18 +425,20 @@ def read_avif_as_bgr_imagecodecs(
     pack_start = time.perf_counter()
     if image.ndim == 2:
         image = image[:, :, None]
-    if image.shape[2] == 1:
-        image = image.repeat(3, axis=2)
-    elif image.shape[2] >= 3:
-        image = image[:, :, :3]
-    else:
+    if image.shape[2] not in (1, 3, 4):
         raise RuntimeError(f"unsupported AVIF channel count: {image.shape[2]}")
     if image.dtype.name != "uint8":
         if image.dtype.itemsize > 1:
             image = (image >> (8 * (image.dtype.itemsize - 1))).astype("uint8")
         else:
             image = image.astype("uint8")
-    body = image[:, :, ::-1].copy().tobytes()
+    if cv2 is not None:
+        code = cv2.COLOR_GRAY2BGR if image.shape[2] == 1 else cv2.COLOR_RGB2BGR
+        body = memoryview(cv2.cvtColor(image, code)).cast("B")
+    else:
+        if image.shape[2] == 1:
+            image = image.repeat(3, axis=2)
+        body = image[:, :, 2::-1].copy().tobytes()
     if trace is not None:
         trace.complete(
             "turboocr_pack_bgr",
@@ -794,11 +838,15 @@ def ocr_work_turbo(
     config: TurboOcrConfig,
     request_workers: int,
     progress,
+    page_plan=None,
 ) -> object:
     t0 = time.perf_counter()
     try:
         images = ocr_common.get_sorted_images(article_dir)
-        if not images:
+        if page_plan is not None and [n for n, _ in images] != page_plan.needed:
+            raise ValueError("Downloaded pages differ from OCR plan")
+        total = len(page_plan.keys) if page_plan is not None else len(images)
+        if not total:
             return work_plan.OcrResult(
                 work_id=work_id,
                 ok=False,
@@ -809,9 +857,9 @@ def ocr_work_turbo(
                 error=f"No images found: {article_dir}",
             )
 
-        progress.set_ocr_active(work_id, 0, len(images))
-        pages_by_number: dict[int, dict] = {}
-        done_count = 0
+        pages_by_number = dict(page_plan.cached) if page_plan is not None else {}
+        done_count = len(pages_by_number)
+        progress.set_ocr_active(work_id, done_count, total)
         tasks = [
             {
                 "target": img_path,
@@ -835,7 +883,7 @@ def ocr_work_turbo(
                 page = future.result()
                 pages_by_number[page["page"]] = page
                 done_count += 1
-                progress.set_ocr_active(work_id, done_count, len(images))
+                progress.set_ocr_active(work_id, done_count, total)
         except FatalTurboOcrError:
             for pending in futures:
                 pending.cancel()
@@ -844,9 +892,13 @@ def ocr_work_turbo(
             executor.shutdown(wait=False, cancel_futures=True)
 
         pages = [pages_by_number[page_num] for page_num, _ in images]
+        if page_plan is not None:
+            for n, source in page_plan.copies.items():
+                pages_by_number[n] = dict(pages_by_number[source], page=n)
+            pages = [pages_by_number[n] for n in range(1, total + 1)]
         output = {
             "articleId": work_id,
-            "totalPages": len(images),
+            "totalPages": total,
             "threshold": config.threshold,
             "ocrBackend": "turboocr",
             "turboocrInputMode": config.input_mode,
@@ -918,6 +970,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--threshold", type=float, default=0.5)
     parser.add_argument("--progress-interval", type=float, default=5.0)
     parser.add_argument("--force-download", action="store_true")
+    parser.add_argument("--resume-downloads", action="store_true",
+                        help="Reuse completed pages with a fast-dl build supporting -resume.")
     parser.add_argument("--force-ocr", action="store_true")
     parser.add_argument("--keep-empty-tmp", action="store_true")
     parser.add_argument("--failed-ids", default=work_plan.FAILED_IDS_PATH)
@@ -1008,6 +1062,7 @@ def _download_with_slot(args, progress, expected_counts, download_slots, work_id
             args.max_pages,
             progress,
             trace_tid=f"download-go-{slot}",
+            resume=args.resume_downloads,
         )
     finally:
         download_slots.put(slot)
@@ -1297,7 +1352,7 @@ def main() -> int:
             )
         else:
             print(f"[{ocr_result.work_id}] TurboOCR failed: {ocr_result.error}", flush=True)
-            work_plan.write_failure(ocr_result.work_id, "ocr", ocr_result.error)
+            work_plan.write_failure(ocr_result.work_id, "ocr", ocr_result.error, args.failed_ids)
         ocr_results.append(ocr_result)
 
     def fill_ocr_slots():
@@ -1306,7 +1361,7 @@ def main() -> int:
             work_id = download.work_id
             if not download.ok:
                 print(f"\n[{work_id}] download failed: {download.error}", flush=True)
-                work_plan.write_failure(work_id, "download", download.error)
+                work_plan.write_failure(work_id, "download", download.error, args.failed_ids)
                 result = work_plan.OcrResult(work_id, False, False, 0, 0, 0.0, error=download.error)
                 progress.finish_ocr(result)
                 ocr_results.append(result)

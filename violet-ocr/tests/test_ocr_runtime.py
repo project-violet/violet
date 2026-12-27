@@ -24,6 +24,52 @@ def load_run_works_turbo():
 
 
 class OcrRuntimeTests(unittest.TestCase):
+    def test_avif_bgr_matches_fallback_for_alpha_and_grayscale(self):
+        import numpy as np
+        from unittest.mock import Mock, patch
+
+        turbo = load_run_works_turbo()
+        codec = Mock()
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            turbo, "load_imagecodecs", return_value=codec
+        ):
+            path = Path(folder) / "image.avif"
+            path.write_bytes(b"stub")
+            for pixel, expected in (([[[1, 2, 3, 4]]], [3, 2, 1]), ([[5]], [5, 5, 5])):
+                codec.avif_decode.return_value = np.array(pixel, dtype=np.uint8)
+                for cv in (None, turbo.cv2):
+                    with patch.object(turbo, "cv2", cv):
+                        data, w, h, channels = turbo.read_avif_as_bgr_imagecodecs(
+                            str(path), None, 1
+                        )
+                        self.assertEqual((w, h, channels), (1, 1, 3))
+                        self.assertEqual(bytes(data), bytes(expected))
+                        codec.avif_decode.assert_called_with(b"stub", index=0, numthreads=1)
+
+    def test_tiles_keep_one_box_at_seam_in_original_coordinates(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        turbo = load_run_works_turbo()
+        client = Mock(config=SimpleNamespace(threshold=0.5))
+        def response(y):
+            return {"results": [{"text": "sample", "confidence": 1,
+                                 "bounding_box": [[1, y], [8, y+10]]}]}
+        client._post_json.side_effect = [response(3070), response(158)]
+        _, _, texts, _ = turbo.TurboOcrClient._recognize_tiles(
+            client, bytes(10*4000*3), 10, 4000, {}, None)
+        self.assertEqual(len(texts), 1)
+        self.assertEqual(texts[0]["bbox"], [1, 3070, 8, 3080])
+        self.assertEqual(texts[0]["poly"], [[1, 3070], [8, 3080]])
+
+    def test_failed_save_preserves_previous_result(self):
+        from ocr_common import save_ocr_result
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(save_ocr_result({"articleId": "1"}, folder))
+            with self.assertRaises(TypeError):
+                save_ocr_result({"articleId": "1", "bad": object()}, folder)
+            self.assertEqual(json.loads(path.read_text()), {"articleId": "1"})
+            self.assertEqual(list(Path(folder).iterdir()), [path])
+
     def test_merge_existing_dialogues_stacks_overlapping_lines(self):
         from adjust_raw_dialogues import merge_page_dialogues
 
