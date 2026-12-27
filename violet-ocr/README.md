@@ -12,6 +12,7 @@
 - `work_plan.py`: 대상 ID 갱신/선택, 완료된 작업 스킵, 실패 다운로드 기록, 진행률 출력을 담당합니다.
 - `fast_dl_runner.py`: 레포 루트의 `../fast-dl/fast-dl.exe` 다운로더를 실행합니다.
 - `ocr_common.py`: 이미지 정렬, OCR 결과 저장, 텍스트 박스 그룹핑 헬퍼입니다.
+- `rebuild_fscm.py`: 완료한 OCR 결과의 대사를 병합하고 기존 색인 검증, 백업, 교체를 수행합니다.
 - `trace_writer.py`: Chrome trace JSONL 파일을 기록합니다.
 - `fix_ocr_with_vllm.py`: `raw/` JSON의 `pages[*].dialogues[*].text`를 로컬 vLLM EXAONE 서버로 교정해 `raw-fixed/`에 저장합니다.
 - `vllm-exaone/`: `fix_ocr_with_vllm.py`에서 사용할 EXAONE 3.5 AWQ vLLM 서버 실행/상태 확인 스크립트입니다.
@@ -342,3 +343,27 @@ python bench_image_http.py $job 101 102 103 --page-cache ko-v230-det960-pixels-v
 페이지 선택을 보낸 시점부터 마지막 파일 저장 응답까지다. 구간별 원본 기록은
 `image-http.jsonl`에 남긴다. 세 작품은 정상 배치처럼 OCR을 검증한 후 이 도구가 받은
 임시 이미지를 정리한다. 정상 완료 후 상태는 `paused`다.
+
+## 대사 검색 DB 갱신
+
+`violet-ocr`에서 아래와 같이 실행한다. 대상은 기본 형식의 단일 `merged-0.fscm`이다.
+기존 작품을 보존하면서 새 작품을 추가할 때 사용한다. 기존 대사의 교정이나 삭제는 검증에서 거부한다.
+
+```powershell
+cargo build --manifest-path ../violet-message-search/Cargo.toml --release --bin raw-compress
+python rebuild_fscm.py
+```
+
+기본 실행은 임시 폴더에 새 파일을 빌드해 검증하고 요약을 출력한 다음 임시 파일을 정리한다.
+실제 파일을 바꿀 때는 다음 명령을 실행한다. 이때 입력 목록을 다시 읽고 검증도 다시 수행한다.
+
+```powershell
+python rebuild_fscm.py --publish
+```
+
+- `--raw-dir` 기본값은 `raw/`다. 이미 색인한 작품을 포함해 전체 결과가 있어야 한다. 시작할 때 JSON 목록을 고정하므로 이후 완료한 작품은 다음 실행에 들어간다.
+- 기존 작품은 `raw-merged-v2/`에 있는 병합 결과를 재사용한다. 신규 작품과 병합 파일이 없는 작품에는 `adjust_raw_dialogues.py`의 병합 규칙을 적용한다. `--merged-dir`로 병합 폴더를 바꿀 수 있다. 원본 폴더와 병합 폴더에는 쓰지 않는다.
+- `--compressor`로 실행 파일 경로를 바꿀 수 있다. 기본 빌드 옵션을 사용한다. 원문을 추가로 저장한 FSCM과 여러 파일로 나눈 색인은 지원하지 않는다.
+- `--output`의 기본값은 `../violet-message-search/data/merged-0.fscm`이다. 출력 폴더에는 임시 입력과 새 DB, 백업을 위한 공간이 필요하다.
+- 기존 대사의 텍스트, 페이지, 신뢰도와 좌표가 유지됐는지 비교하고 신규 작품의 대사 수를 확인한다. 검색할 대사가 없는 작품은 색인에 추가되지 않는다.
+- 내용이 바뀌면 기존 파일을 `merged-0.before-<UTC 시각>.fscm`으로 복사하고 SHA-256을 대조한 뒤 새 파일로 교체한다. 같은 출력 경로에는 한 번에 하나만 실행한다. 실행 중인 검색 서버는 자동으로 재시작하지 않는다.
