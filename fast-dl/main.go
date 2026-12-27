@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -25,9 +26,10 @@ type FileRef struct {
 }
 
 type Work struct {
-	ID    string
-	Files []FileRef
-	Bytes int64
+	Resume bool
+	ID     string
+	Files  []FileRef
+	Bytes  int64
 }
 
 type Setting struct {
@@ -47,6 +49,7 @@ type WorkResult struct {
 
 type httpStatusError struct {
 	StatusCode int
+	RetryAfter time.Duration
 }
 
 func (e httpStatusError) Error() string {
@@ -68,6 +71,11 @@ type options struct {
 	settingsArg    string
 	idsArg         string
 	keepTmp        bool
+	resume         bool
+	stream         bool
+	pagePlan       bool
+	reportActivity bool
+	spacing        time.Duration
 	downloadWorkID string
 	fileWorkers    int
 }
@@ -85,6 +93,11 @@ func parseOptions(args []string) (options, error) {
 	fs.StringVar(&opts.settingsArg, "settings", "2x64,2x32,4x16,4x32,1x32,1x64", "comma-separated workWorkers x fileWorkers settings")
 	fs.StringVar(&opts.idsArg, "ids", "", "comma-separated explicit IDs")
 	fs.BoolVar(&opts.keepTmp, "keep-tmp", false, "do not clean tmp dir between settings")
+	fs.BoolVar(&opts.resume, "resume", false, "reuse previously completed files in a single work")
+	fs.BoolVar(&opts.stream, "stream", false, "read one numeric work ID per line and emit JSON results")
+	fs.BoolVar(&opts.pagePlan, "page-plan", false, "in stream mode, offer page keys and read requested page numbers before downloading")
+	fs.BoolVar(&opts.reportActivity, "report-activity", false, "emit one-way request counts in stream mode")
+	fs.DurationVar(&opts.spacing, "spacing", 0, "minimum time between stream image request starts")
 	fs.StringVar(&opts.downloadWorkID, "download-work", "", "download a single work and exit")
 	fs.IntVar(&opts.fileWorkers, "file-workers", 64, "file workers for --download-work")
 
@@ -98,6 +111,12 @@ func main() {
 	opts, err := parseOptions(os.Args[1:])
 	must(err)
 	resolver := NewHitomiResolver(makeHTTPClient())
+	if opts.stream {
+		client := makeHTTPClient()
+		defer client.CloseIdleConnections()
+		must(serveStream(os.Stdin, os.Stdout, opts, resolver, client))
+		return
+	}
 
 	if opts.downloadWorkID != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -108,9 +127,14 @@ func main() {
 			fmt.Printf("PAGE_LIMIT id=%s files=%d max=%d\n", opts.downloadWorkID, len(files), opts.maxPages)
 			return
 		}
-		work := Work{ID: opts.downloadWorkID, Files: files}
+		work := Work{ID: opts.downloadWorkID, Files: files, Resume: opts.resume}
 		must(os.MkdirAll(opts.tmpDir, 0755))
 		client := makeHTTPClient()
+		defer client.CloseIdleConnections()
+		stats := &requestStats{base: client.Transport}
+		if opts.resume {
+			client.Transport = stats
+		}
 		result := downloadWork(client, opts.tmpDir, work, opts.fileWorkers, opts.retries)
 		status := "OK"
 		if !result.OK {
@@ -125,6 +149,9 @@ func main() {
 			result.Bytes,
 			result.Elapsed.Seconds(),
 		)
+		if opts.resume {
+			fmt.Printf("METRICS %s\n", stats.summary())
+		}
 		if result.Err != nil {
 			fmt.Fprintln(os.Stderr, result.Err)
 		}
@@ -273,6 +300,7 @@ func runSetting(works []Work, tmpDir string, setting Setting, retries int) (time
 	jobs := make(chan Work)
 	results := make(chan WorkResult, len(works))
 	client := makeHTTPClient()
+	defer client.CloseIdleConnections()
 
 	var wg sync.WaitGroup
 	for i := 0; i < setting.WorkWorkers; i++ {
@@ -333,12 +361,26 @@ func downloadWork(client *http.Client, tmpDir string, work Work, fileWorkers, re
 	var firstErr error
 
 	referer := "https://hitomi.la/galleries/" + work.ID + ".html"
-	for i := 0; i < fileWorkers; i++ {
+	workers := fileWorkers
+	if stats, ok := client.Transport.(*requestStats); ok && stats.gate != nil && !stats.gate.fixedWorkers {
+		// Extra workers can take the next page while a failed page backs off.
+		// The gate still limits simultaneous requests, including response bodies.
+		workers *= 2
+	}
+	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for file := range jobs {
 				target := filepath.Join(workDir, fmt.Sprintf("%04d.%s", file.Num, file.Ext))
+				if work.Resume {
+					if info, err := os.Lstat(target); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+						mu.Lock()
+						files++
+						mu.Unlock()
+						continue
+					}
+				}
 				n, err := downloadFile(client, file.URL, target, referer, retries)
 				mu.Lock()
 				if err != nil {
@@ -379,8 +421,17 @@ func downloadWork(client *http.Client, tmpDir string, work Work, fileWorkers, re
 func downloadFile(client *http.Client, fileURL, target, referer string, retries int) (int64, error) {
 	var lastErr error
 	part := target + ".part"
+	stats, _ := client.Transport.(*requestStats)
 	for attempt := 0; attempt <= retries; attempt++ {
+		if stats != nil && stats.gate != nil {
+			if err := stats.gate.acquire(); err != nil {
+				return 0, err
+			}
+		}
 		n, err := tryDownloadFile(client, fileURL, part, target, referer)
+		if stats != nil && stats.gate != nil {
+			stats.gate.release(err)
+		}
 		if err == nil {
 			return n, nil
 		}
@@ -389,7 +440,27 @@ func downloadFile(client *http.Client, fileURL, target, referer string, retries 
 		if !shouldRetryDownload(err, attempt, retries) {
 			break
 		}
-		time.Sleep(retryDelay(err, attempt))
+		delay := retryDelay(err, attempt)
+		if s, ok := client.Transport.(*requestStats); ok {
+			// Paced workers already space out all attempts. Avoid leaving the
+			// final page asleep for many seconds on transient upstream errors.
+			var status httpStatusError
+			if s.gate != nil && s.gate.fixedWorkers && attempt == 0 {
+				if !errors.As(err, &status) {
+					delay = time.Second
+				} else if status.StatusCode != http.StatusTooManyRequests {
+					delay = max(100*time.Millisecond, status.RetryAfter)
+				}
+			} else if s.gate != nil && s.gate.spacing > 0 && errors.As(err, &status) &&
+				status.StatusCode == http.StatusServiceUnavailable && status.RetryAfter == 0 {
+				base := 250 * time.Millisecond << min(attempt, 3)
+				delay = base + time.Duration(rand.Int64N(int64(base/2)))
+			}
+			s.mu.Lock()
+			s.backoff += delay
+			s.mu.Unlock()
+		}
+		time.Sleep(delay)
 	}
 	return 0, lastErr
 }
@@ -412,10 +483,12 @@ func shouldRetryDownload(err error, attempt, retries int) bool {
 
 func retryDelay(err error, attempt int) time.Duration {
 	var statusErr httpStatusError
+	base := 500 * time.Millisecond << min(attempt, 5)
+	delay := base + time.Duration(rand.Int64N(int64(base/2)))
 	if errors.As(err, &statusErr) {
-		return 100 * time.Millisecond
+		return max(delay, statusErr.RetryAfter)
 	}
-	return time.Second
+	return delay
 }
 
 func tryDownloadFile(client *http.Client, fileURL, part, target, referer string) (int64, error) {
@@ -433,7 +506,16 @@ func tryDownloadFile(client *http.Client, fileURL, part, target, referer string)
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return 0, httpStatusError{StatusCode: resp.StatusCode}
+		// Drain small error responses so the HTTP connection can be reused.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 32<<10))
+		var after time.Duration
+		value := resp.Header.Get("Retry-After")
+		if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
+			after = time.Duration(seconds) * time.Second
+		} else if until, err := http.ParseTime(value); err == nil {
+			after = time.Until(until)
+		}
+		return 0, httpStatusError{StatusCode: resp.StatusCode, RetryAfter: after}
 	}
 
 	out, err := os.Create(part)
