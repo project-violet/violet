@@ -154,6 +154,7 @@ class Batch:
                     "activity": activity if self.report_activity else None,
                     "ocrWorkers": self.args.workers,
                     "fileRetries": self.args.file_retries,
+                    "imageHTTP": getattr(self.args, "image_http", "default"),
                     "fileWorkers": self.args.file_workers,
                     "workWorkers": self.args.download_workers,
                     "comparison": rates,
@@ -238,6 +239,11 @@ class Batch:
                     str(self.downloader),
                     "-stream",
                     *(["-report-activity"] if self.report_activity else []),
+                    *(
+                        ["-image-http", self.args.image_http]
+                        if getattr(self.args, "image_http", "default") != "default"
+                        else []
+                    ),
                     *(["-page-plan"] if self.cache else []),
                     "-resume",
                     "-tmp-dir",
@@ -564,6 +570,9 @@ def parse_args(argv=None):
         help="Include active HTTP request counts in stream mode",
     )
     parser.add_argument(
+        "--image-http", choices=("default", "1.1", "2", "3"), default="default"
+    )
+    parser.add_argument(
         "--page-cache",
         metavar="PROFILE",
         help="Reuse OCR by hash within this model and settings profile",
@@ -595,6 +604,8 @@ def parse_args(argv=None):
         parser.error(
             "--report-activity, --spacing-ms and --page-cache require --stream"
         )
+    if args.image_http != "default" and not args.stream:
+        parser.error("--image-http requires --stream")
     return args
 
 

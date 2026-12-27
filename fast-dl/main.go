@@ -75,6 +75,7 @@ type options struct {
 	stream         bool
 	pagePlan       bool
 	reportActivity bool
+	imageHTTP      string
 	spacing        time.Duration
 	downloadWorkID string
 	fileWorkers    int
@@ -97,12 +98,18 @@ func parseOptions(args []string) (options, error) {
 	fs.BoolVar(&opts.stream, "stream", false, "read one numeric work ID per line and emit JSON results")
 	fs.BoolVar(&opts.pagePlan, "page-plan", false, "in stream mode, offer page keys and read requested page numbers before downloading")
 	fs.BoolVar(&opts.reportActivity, "report-activity", false, "emit one-way request counts in stream mode")
+	fs.StringVar(&opts.imageHTTP, "image-http", "default", "image transport: default, 1.1, 2, or 3")
 	fs.DurationVar(&opts.spacing, "spacing", 0, "minimum time between stream image request starts")
 	fs.StringVar(&opts.downloadWorkID, "download-work", "", "download a single work and exit")
 	fs.IntVar(&opts.fileWorkers, "file-workers", 64, "file workers for --download-work")
 
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
+	}
+	switch opts.imageHTTP {
+	case "default", "1.1", "2", "3":
+	default:
+		return options{}, fmt.Errorf("invalid -image-http: %q", opts.imageHTTP)
 	}
 	return opts, nil
 }
@@ -112,8 +119,8 @@ func main() {
 	must(err)
 	resolver := NewHitomiResolver(makeHTTPClient())
 	if opts.stream {
-		client := makeHTTPClient()
-		defer client.CloseIdleConnections()
+		client, closeClient := imageClient(opts.imageHTTP)
+		defer closeClient()
 		must(serveStream(os.Stdin, os.Stdout, opts, resolver, client))
 		return
 	}
@@ -129,8 +136,8 @@ func main() {
 		}
 		work := Work{ID: opts.downloadWorkID, Files: files, Resume: opts.resume}
 		must(os.MkdirAll(opts.tmpDir, 0755))
-		client := makeHTTPClient()
-		defer client.CloseIdleConnections()
+		client, closeClient := imageClient(opts.imageHTTP)
+		defer closeClient()
 		stats := &requestStats{base: client.Transport}
 		if opts.resume {
 			client.Transport = stats
@@ -182,7 +189,7 @@ func main() {
 		must(os.MkdirAll(opts.tmpDir, 0755))
 
 		fmt.Printf("== %s ==\n", setting.Label)
-		elapsed, results := runSetting(works, opts.tmpDir, setting, opts.retries)
+		elapsed, results := runSetting(works, opts.tmpDir, setting, opts.retries, opts.imageHTTP)
 
 		var ok, files int
 		var bytes int64
@@ -295,12 +302,12 @@ func selectWorks(targetIDsPath, idsArg string, count, maxPages int, resolver Gal
 	return selected, nil
 }
 
-func runSetting(works []Work, tmpDir string, setting Setting, retries int) (time.Duration, []WorkResult) {
+func runSetting(works []Work, tmpDir string, setting Setting, retries int, imageHTTP string) (time.Duration, []WorkResult) {
 	start := time.Now()
 	jobs := make(chan Work)
 	results := make(chan WorkResult, len(works))
-	client := makeHTTPClient()
-	defer client.CloseIdleConnections()
+	client, closeClient := imageClient(imageHTTP)
+	defer closeClient()
 
 	var wg sync.WaitGroup
 	for i := 0; i < setting.WorkWorkers; i++ {
@@ -466,7 +473,7 @@ func downloadFile(client *http.Client, fileURL, target, referer string, retries 
 }
 
 func shouldRetryDownload(err error, attempt, retries int) bool {
-	if attempt >= retries {
+	if attempt >= retries || errors.Is(err, errQUICProxy) {
 		return false
 	}
 	var statusErr httpStatusError
