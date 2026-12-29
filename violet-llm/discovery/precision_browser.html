@@ -1,0 +1,47 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Violet · 태그 검증</title>
+<style>
+*{box-sizing:border-box}body{margin:32px auto;padding:0 18px;max-width:960px;background:#f5f6fa;color:#202337;font:16px/1.65 system-ui}small,p{color:#56607a}header,article{background:white;padding:20px;border-radius:16px;margin:12px 0}h1,h2,p{margin:6px 0}h2{font-size:19px}b{color:#5732ba}table{width:100%;text-align:right;border-collapse:collapse;font-size:14px}td,th{padding:7px;border-bottom:1px solid #ececf4}td:first-child,th:first-child{text-align:left}tr.active{background:#eeeafa;color:#502da3}nav{position:sticky;top:0;background:#f5f6fa;padding:12px 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center}input,select,button{font:inherit;padding:8px;border:1px solid #dddfea;border-radius:8px;background:white;max-width:100%}button{cursor:pointer}details{overflow-wrap:anywhere}summary{cursor:pointer;color:#554596}article p{border-left:3px solid #e4dcff;padding-left:12px}mark{background:#fff0b5}
+</style>
+<small>VIOLET　 /　 OCR 　/　 검증 02</small><h1>작품 태그 검증</h1>
+<header><h2>자동 판정 비교</h2><p id="caption"></p>
+<table><thead><tr><th>기준</th><th>정밀도</th><th>정상 보존</th><th>오류</th><th>불명</th></tr></thead><tbody></tbody></table>
+<p>불명은 정밀도 계산에서 제외했어. 정상 보존은 표본에서 확인된 정상 태그 중 자동으로 남은 비율이야. 아래에서 최종 보정 전후를 비교할 수 있어.</p>
+<small>Codex의 OCR 문맥 판독 기준 · 일부 작품은 개발 표본과 겹침 · 같은 표본에서 기준 선택 · 원본 이미지와 범주 정확도는 미검증</small></header>
+<nav><select aria-label="검토 항목"><option>자동 오분류</option><option>정상 복구</option><option>근거 불충분</option><option>전체</option></select><input placeholder="태그 또는 작품 번호" aria-label="검색"><button id="prev">이전</button><button id="next">다음</button><small id="count"></small></nav><main></main>
+<script id="data" type="application/json">@@DATA@@</script>
+<script>
+const el=s=>document.querySelector(s),[report,rows]=JSON.parse(el('#data').textContent)
+const add=(parent,tag,txt)=>{let e=document.createElement(tag);e.textContent=txt;parent.append(e);return e}
+const pct=v=>(100*v).toFixed(1)+'%'
+el('#caption').textContent=report.works+'편 · '+rows.length+'건　/　기본판 정밀도 95% 구간 '+report.policies['.3'].interval.map(pct).join(' ~ ')
+for(const [k,title] of [['base','원본'],['v1','이전'],['1','보존형'],['.3','기본'],['.15','보수형']]){
+ const s=report.policies[k],tr=add(el('tbody'),'tr','')
+ if(k==='.3')tr.className='active'
+ for(const t of [title,pct(s.precision),s.good+'/'+s.total_good,s.errors,s.unknown]) add(tr,'td',t)
+}
+let page=0
+function render(){
+ const option=el('select').selectedIndex,q=el('input').value.trim()
+ const a=rows.filter(r=>[r.auto&&r.reference!=='근거 확인'&&r.reference!=='근거 불충분',r.status==='확인 복구',r.reference==='근거 불충분',true][option]&&(r.term.includes(q)||String(r.work_id).includes(q)))
+ el('#count').textContent=a.length+'건 · '+(a.length?page+1:0)+' / '+Math.ceil(a.length/20)
+ el('#prev').disabled=!page;el('#next').disabled=(page+1)*20>=a.length
+ const main=el('main');main.replaceChildren()
+ for(const r of a.slice(page*20,page*20+20)){
+  const card=add(main,'article','')
+  add(card,'small','#'+r.id+'　작품 '+r.work_id+'　'+r.category)
+  add(card,'h2',r.term+' · '+r.reference)
+  add(card,'b','자동 '+(r.auto?'유지':'보류')+' → '+r.status)
+  add(card,'small','　'+r.reason)
+  const d=add(card,'details','');add(d,'summary','OCR 문맥 보기 · '+r.pages+'쪽에서 발견')
+  for(const x of new Set(r.contexts)){
+   const p=add(d,'p','')
+   x.split(r.term).forEach((part,i)=>{if(i)add(p,'mark',r.term);p.append(part)})
+  }
+ }
+}
+for(const s of ['select','input'])el(s).oninput=()=>{page=0;render()}
+for(const [s,n] of [['#prev',-1],['#next',1]])el(s).onclick=()=>{page+=n;render();el('nav').scrollIntoView()}
+render()
+</script></html>

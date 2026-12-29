@@ -1,5 +1,7 @@
 # violet-llm
 
+[작품별 OCR 태그 사전과 로컬 검색](discovery/README.md) · [Apple Silicon 디코딩 실험](metal/README.md)
+
 Qwen3-Embedding-4B experiment over the latest 10,000 numeric files in
 `../violet-ocr/raw-merged-v2`.
 

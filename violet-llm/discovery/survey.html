@@ -1,0 +1,49 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>태그 사전 규모 조사</title>
+<style>
+body{font:15px/1.6 system-ui;color:#1c2b41;background:#f4f6fb;margin:0}main{margin:32px auto;max-width:1040px;padding:0 4vw}h1,h2{letter-spacing:-.04em;margin:0}h2{font-size:19px}small,p{color:#58657b}small{letter-spacing:.1em}section,article{border:1px solid #e0e6f1;background:white;border-radius:15px;padding:18px;margin:8px 0;overflow:auto}header,nav,form{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+article{flex:1 0 145px;margin:0}strong{font-size:26px;display:block;color:#4641b8}table{width:100%;border-collapse:collapse;text-align:left;min-width:620px}td,th{padding:10px 6px;border-bottom:1px solid #eef0f6}
+th{font-size:13px;color:#65718a}button,select,input{background:white;border:1px solid #d3dbea;border-radius:8px;font:inherit;color:inherit;padding:6px 10px;cursor:pointer}
+button.on{background:#4641b8;color:white}input{flex:1;min-width:130px;cursor:text}b,a{color:#4641b8}i{display:inline-block;background:#a3afe7;height:10px;border-radius:4px;margin-left:10px}#more{margin:12px auto}details{margin:16px 0}summary{cursor:pointer}
+</style><main>
+<small>VIOLET　 /　 OCR DISCOVERY</small><h1>태그 사전 규모 조사</h1>
+<p>175만 개 표현을 순위별 여섯 구간으로 나눠 각 1,000개를 검토했습니다. 작품 대사와 기존 분류를 가리고 태그명만 평가했습니다.</p>
+<header id="metrics"></header>
+<section><h2>순위별 발굴 결과</h2>
+<table><thead><tr><th>순위</th><th>독립 태그</th><th>미등록 표기</th><th>신규 후보</th><th>교정 가능</th><th>보류</th></tr></thead><tbody id="groups"></tbody></table>
+<p>미등록 표기는 독립 태그 중 기존 10,008개 검색 표기와 정확히 일치하지 않는 표현입니다. 이 중 의미 중복이나 판단이 어려운 항목을 빼고 신규 후보로 표시했습니다.</p></section>
+<section><h2>표본 탐색</h2><nav id="tabs"></nav>
+<form id="filter"><select id="band"><option value="">전체 구간</option></select><input type="search" id="q" placeholder="표현 또는 교정 결과 검색"><select id="n"><option value="">모든 형태</option><option value="1">명사형</option><option value="0">그 외</option></select></form>
+<b id="total"></b>
+<table><thead><tr><th>순위</th><th>표현</th><th>편수</th><th>검토 결과</th><th>Qwen 1차</th><th>명사 재검사</th></tr></thead><tbody id="list"></tbody></table><button id="more">더 보기</button></section>
+<section><h2>모델 분류 실험</h2><div id="comparison"></div>
+<p>두 번째 실험은 명사형만 모아 원래 분류 프롬프트와 80개 단위 묶음을 사용했습니다. 1차는 교정 후보를 포함하는 새 프롬프트로 100개씩 분류했습니다. 여러 조건이 함께 바뀌었습니다.</p></section>
+<details><summary>추정의 범위와 한계</summary><p id="estimate"></p>
+<p>Codex 검토자 두 명이 무작위로 섞인 표본을 절반씩 나눠 봤습니다. 사람의 정답 판정이나 작품 문맥 검증은 포함하지 않았습니다. 조사·활용·오타 등을 교정하면 쓸 수 있는 표현은 독립 태그와 별도로 계산했습니다. 긴 복합어는 이 추정에서 빠집니다.</p></details>
+<a href="sample.csv">표본 전체 CSV</a>　<a href="../long-probe/compounds.csv">긴 표현 79개 CSV</a></main>
+<script>
+const [s,rows]=/*DATA*/;
+const el=id=>document.getElementById(id),node=(tag,t)=>{let e=document.createElement(tag);e.textContent=t;return e},fmt=n=>n.toLocaleString('ko-KR');
+const bands=['1~10만','10만 초과~30만','30만 초과~50만','50만 초과~100만','100만 초과~150만','150만 초과~끝'];
+const put=(id,values)=>{const tr=node('tr','');for(let v of values)tr.append(node('td',v));el(id).append(tr);return tr};
+for(const [name,num] of [['표본',s.total.n],['독립 태그',s.total.direct],['미등록 표기',s.total.new],['신규 후보',s.total.novel]]){
+ const a=node('article',name);a.append(node('strong',fmt(num)));el('metrics').append(a)}
+s.groups.forEach((r,i)=>{const tr=put('groups',[bands[i],r.direct,r.new,r.novel,r.v,r.u]);let bar=node('i','');bar.style.width=r.direct+'px';tr.children[1].append(bar);let o=node('option',bands[i]);o.value=i;el('band').append(o)});
+const tabs=[['신규 후보',r=>r.status==='신규 후보'],['미등록 표기',r=>r.new],['독립 태그',r=>r.ref==='T'],['교정 가능',r=>r.ref==='V'],['보류',r=>r.ref==='U'],['전체',()=>true]];
+rows.sort((a,b)=>a.rank-b.rank);
+let active=0,limit=50;
+function draw(){
+ const q=el('q').value.trim().normalize('NFC'),k=el('band').value,n=el('n').value;
+ const list=rows.filter(r=>tabs[active][1](r)&&(k===''||r.band===+k)&&(n===''||+r.noun===+n)&&(r.term.includes(q)||r.target.includes(q)));
+ el('total').textContent=tabs[active][0]+' · '+fmt(list.length)+'개';
+ el('list').replaceChildren();
+ for(const r of list.slice(0,limit))put('list',[fmt(r.rank),r.term,fmt(r.works),r.status||({T:'기존 사전',V:'→ '+r.target,U:'보류',X:'제외'}[r.ref]),r.qwen,r.retry]);
+ el('more').hidden=list.length<=limit;
+ [...el('tabs').children].forEach((b,i)=>b.className=i===active?'on':'');
+}
+tabs.forEach(([title],i)=>{const b=node('button',title);b.onclick=()=>{active=i;limit=50;draw()};el('tabs').append(b)});
+el('more').onclick=()=>{limit+=50;draw()};el('filter').oninput=()=>{limit=50;draw()};el('filter').onsubmit=e=>e.preventDefault();
+for(const [title,r] of [['전체 6,000개',s.qwen],['명사형 1,343개',s.retry]])el('comparison').append(node('p',title+' 중 '+r.picked+'개를 선택했고, 그중 '+r.matched+'개가 독립 태그 검토와 일치했습니다. 미등록 표기 43개 중 '+r.new+'개를 찾았습니다.'));
+el('estimate').textContent='구간별 표본 비율에 해당 구간 크기를 곱해 합산하면 미등록 표기는 약 '+fmt(s.projected.new)+'개입니다. 동의어 중복을 포함하며, 하위 세 구간은 각각 1개만 관찰되어 오차가 큽니다.';
+draw();
+</script></html>

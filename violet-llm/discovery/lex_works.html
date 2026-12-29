@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Violet · 작품별 OCR 태그</title>
+<style>
+:root{--ink:#25213d;--soft:#66647a;--purple:#5c3dc1;--tint:#f0ebff;--edge:#dfdee9;--green:#08705d}
+*{box-sizing:border-box}
+body{margin:0;background:#f7f7fb;color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",system-ui,sans-serif;word-break:keep-all}
+main{max-width:1220px;margin:auto;padding:32px 4vw}
+h1,h2,h3,p{margin:0}h1{font-size:26px;letter-spacing:-.05em}h2{font-size:18px}h3{font-size:17px}
+header,.line,.row,.pager,.legend{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header,.row,.pager{justify-content:space-between}
+.brand{font-size:11px;font-weight:750;text-transform:uppercase;color:var(--purple);letter-spacing:.17em}
+a{color:var(--purple);text-underline-offset:4px}p,.muted,small,.pager,.legend{color:var(--soft)}
+p,.legend,.pager{font-size:13px}small{font-size:12px}
+input,button,select{padding:9px 13px;font:inherit;color:inherit;background:white;border:1px solid var(--edge);border-radius:9px}
+button,select{cursor:pointer}button:hover{border-color:var(--purple);color:var(--purple)}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:3px solid #c1afff;outline-offset:1px}
+#stats{margin:22px 0 14px;display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+#stats>div,.controls,article,.empty{border:1px solid var(--edge);border-radius:14px;padding:17px 20px;background:white}
+#stats strong{display:block;font-size:24px;letter-spacing:-.04em}
+#stats>div:last-child{color:var(--purple)}
+#q{flex:3 1 270px;min-width:0}#id{flex:1 1 125px;min-width:0}
+#suggest{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0;align-items:center}
+#suggest:empty{margin:0}
+#suggest button{font-size:13px;padding:4px 9px;border-radius:18px}
+#scope{color:var(--purple);font-weight:600}.legend{margin:8px 0 0}
+.dot{color:var(--green);font-size:17px}.pager{margin:16px 0}.pager button{padding:6px 12px}
+article{margin-bottom:10px}article .row{margin-bottom:14px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:4px 9px;background:#f4f4f9;border:1px solid transparent;font-size:14px;display:flex;align-items:baseline;gap:7px;max-width:100%}
+.chip small{color:inherit;opacity:.78;font-size:11px}
+.gain{background:#e7f6f0;color:var(--green)}
+.chip.selected{color:white;background:var(--purple)}
+.more{display:block;margin-top:12px;color:var(--purple);font-size:13px;padding:5px 10px}
+.empty{text-align:center;padding:45px}.hint{margin:24px 0 8px}.num{font-variant-numeric:tabular-nums}
+@media(max-width:750px){main{padding:19px 12px}#stats{grid-template-columns:1fr 1fr;gap:8px}
+#stats>div,.controls,article{padding:13px}#stats strong{font-size:21px}#q{flex-basis:100%}
+button,select{padding:8px}h1{font-size:23px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div><div class="brand">Violet &nbsp; / &nbsp; OCR</div><h1>작품별 태그 검색</h1></div>
+ <div class="line"><a href="../lex-100k/index.html">태그 사전 ↗</a><a href="tags.csv" download>태그별 통계 ↓</a></div>
+</header>
+<div id="stats" class="num"></div>
+<section class="controls">
+ <div class="line">
+  <input id="q" type="search" placeholder="태그·동의어 검색  /  여러 태그는 띄어쓰기" aria-label="태그 또는 동의어" autocomplete="off">
+  <input id="id" type="search" inputmode="numeric" placeholder="작품 번호" aria-label="작품 번호" autocomplete="off">
+  <select id="scope" aria-label="표시 범위"><option value="all">전체 태그</option><option value="added">새로 붙은 태그만</option><option value="empty">태그 없는 작품</option></select>
+  <button id="clear">초기화</button>
+ </div>
+ <div id="suggest"></div>
+ <p id="note"></p>
+</section>
+<div class="legend"><span><span class="dot">●</span> 기존 사전보다 새로 붙은 태그</span><span>숫자는 등장 횟수와 첫 일치 페이지</span></div>
+<div class="row hint">
+ <h2 id="count" aria-live="polite">작품 목록을 불러오는 중…</h2>
+ <select id="sort" aria-label="정렬"><option value="id">작품 번호 큰 순</option><option value="size">태그 많은 순</option><option value="gain">추가된 태그 많은 순</option></select>
+</div>
+<div id="pager" class="pager"></div>
+<section id="results"></section>
+<div id="foot" class="pager"></div>
+<p>OCR에서 사전에 등록된 표기가 그대로 나온 경우를 집계했어요. 긴 단어에 포함된 표현도 일치할 수 있고, 작품의 주제나 문맥은 판정하지 않았어요. 여러 표기가 같은 대표어로 연결되면 한 태그로 묶었어요.</p>
+</main>
+<script type="application/octet-stream" id="packed">__INDEX__</script>
+<script>
+'use strict';
+const {names, aliases, overflow, summary:s}=__META__;
+const $=id=>document.getElementById(id);
+const fmt=n=>n.toLocaleString('ko-KR');
+function elem(kind,text,cls){
+ const e=document.createElement(kind);
+ if(text!==undefined)e.textContent=text;
+ if(cls)e.className=cls;
+ return e;
+}
+function button(text,action,cls){
+ const b=elem('button',text,cls);b.onclick=action;return b;
+}
+function unpack(){
+ const node=$('packed'),raw=node.textContent;
+ const bytes=new Uint8Array((3*s.works+s.pairs)*4);
+ let j=0;
+ for(let i=0;i<raw.length;i+=262144){
+   const part=atob(raw.slice(i,i+262144));
+   for(let k=0;k<part.length;k++)bytes[j++]=part.charCodeAt(k);
+ }
+ if(j!==bytes.length)throw Error('Incomplete index');
+ node.textContent='';
+ const data=new Uint32Array(bytes.buffer);
+ if(new Uint8Array(new Uint32Array([1]).buffer)[0]!==1){
+   const view=new DataView(bytes.buffer);
+   for(let i=0;i<data.length;i++)data[i]=view.getUint32(i*4,true);
+ }
+ return data;
+}
+const data=unpack(),offsets=new Uint32Array(s.works),gains=new Uint16Array(s.works);
+const freq=new Uint32Array(names.length),extra=new Uint32Array(names.length);
+const lookup=new Map(names.map((w,i)=>[w,i]));
+for(const [word,id] of Object.entries(aliases))lookup.set(word,id);
+let cursor=0;
+for(let w=0;w<s.works;w++){
+ offsets[w]=cursor;
+ const end=cursor+3+data[cursor+2];
+ for(let j=cursor+3;j<end;j++){
+   const t=data[j]&32767;
+   freq[t]++;
+   if(data[j]&32768){extra[t]++;gains[w]++}
+ }
+ cursor=end;
+}
+if(cursor!==data.length)throw Error('Incomplete work list');
+for(const [label,num] of [['전체 작품',fmt(s.works)+'편'],['태그가 붙은 작품',fmt(s.matched_works)+'편'],
+  ['작품당 평균 태그',s.mean.toFixed(1)+'개'],['이전 사전 대비 증가','+'+s.growth_pct.toFixed(1)+'%']]){
+ const block=elem('div');block.append(elem('small',label),elem('strong',num));$('stats').append(block);
+}
+function evidence(j){
+ return overflow[j]||[(data[j]>>>16)&127,data[j]>>>23];
+}
+function tokens(){return $('q').value.trim().normalize('NFC').split(/[\s,]+/).filter(Boolean)}
+function setTerms(words){
+ $('q').value=words.join(' ');
+ if($('scope').value==='empty')$('scope').value='all';
+ refresh();
+}
+function toggle(t){
+ const words=tokens(),filtered=words.filter(w=>lookup.get(w)!==t);
+ if(words.length===filtered.length)filtered.push(names[t]);
+ setTerms(filtered);
+}
+function suggest(words){
+ const last=words[words.length-1],box=$('suggest');
+ box.replaceChildren();
+ if(!last)return;
+ const counts=$('scope').value==='added'?extra:freq;
+ const choices=new Map();
+ for(const [w,t] of lookup){
+   if(w.includes(last)&&(!choices.has(t)||w===last))choices.set(t,w);
+ }
+ const ids=[...choices.keys()].sort((a,b)=>(b===lookup.get(last))-(a===lookup.get(last))||counts[b]-counts[a]);
+ for(const t of ids.slice(0,8)){
+    const word=choices.get(t),label=(word===names[t]?'':word+' → ')+names[t]+' · '+fmt(counts[t])+'편';
+    box.append(button(label,()=>setTerms([...words.slice(0,-1),names[t]])));
+ }
+}
+const pageSize=10;
+let found=[],active=new Set(),page=0,addedOnly=false;
+function refresh(){
+ const scope=$('scope').value,empty=scope==='empty',query=$('id').value.trim();
+ addedOnly=scope==='added';
+ $('q').disabled=empty;
+ const words=empty?[]:tokens();
+ active=new Set(words.map(w=>lookup.get(w)));
+ suggest(words);
+ const unknown=words.filter(w=>!lookup.has(w));
+ $('note').textContent=empty?'사전 표기가 한 번도 나오지 않은 작품을 표시해요.':
+   unknown.length?'사전에 없는 표기 '+unknown.join(', ')+' · 위 추천에서 대표어를 선택해 보세요.':
+   words.length?'모두 포함하는 작품 · '+[...active].map(i=>names[i]).join(' + '):
+   '대표어 또는 등록된 표기를 입력하세요. 태그를 누르면 검색 조건에 추가하거나 뺄 수 있어요.';
+ found=[];page=0;
+ if(!unknown.length)for(let w=s.works-1;w>=0;w--){
+    const k=offsets[w],n=data[k+2];
+    if(query&&String(data[k])!==query)continue;
+    if(empty&&n!==0||addedOnly&&!gains[w])continue;
+    if(active.size){
+       let hits=0;
+       for(let j=k+3;j<k+3+n;j++){
+          const code=data[j];
+          if(addedOnly&&!(code&32768))continue;
+          if(active.has(code&32767)&&++hits===active.size)break;
+       }
+       if(hits!==active.size)continue;
+    }
+    found.push(w);
+ }
+ const sort=$('sort').value;
+ if(sort==='gain'||sort==='size'&&addedOnly)found.sort((a,b)=>gains[b]-gains[a]);
+ else if(sort==='size')found.sort((a,b)=>data[offsets[b]+2]-data[offsets[a]+2]);
+ $('count').textContent='검색 결과 '+fmt(found.length)+'편';
+ render();
+}
+function card(w){
+ const k=offsets[w],id=data[k],n=data[k+2],article=elem('article'),row=elem('div',undefined,'row');
+ row.append(elem('h3','작품 #'+id),elem('p','OCR '+fmt(data[k+1])+'줄 · 태그 '+fmt(n)+'개 · 추가 '+fmt(gains[w])+'개'));
+ const chips=elem('div',undefined,'chips');
+ article.append(row,chips);
+ const items=[];
+ for(let j=k+3;j<k+3+n;j++){
+    const t=data[j]&32767,added=!!(data[j]&32768);
+    if(addedOnly&&!added)continue;
+    const [hits,first]=evidence(j);
+    items.push({t,added,hits,first,selected:active.has(t)});
+ }
+ items.sort((a,b)=>b.selected-a.selected||b.hits-a.hits||a.first-b.first||a.t-b.t);
+ if(!items.length)chips.append(elem('p','일치한 표기가 없어요.'));
+ const cap=Math.max(18,active.size);
+ let expanded=false;
+ const more=button('',()=>{expanded=!expanded;draw()},'more');
+ function draw(){
+    chips.replaceChildren();
+    for(const {t,added,hits,first,selected} of items.slice(0,expanded?items.length:cap)){
+       const chip=button(names[t],()=>toggle(t),'chip'+(added?' gain':'')+(selected?' selected':''));
+       chip.append(elem('small',fmt(hits)+'회 · '+fmt(first)+'쪽'));
+       chip.title=names[t]+(added?' · 새로 붙은 태그':'')+(selected?' · 조건에서 빼기':' · 조건에 추가');
+       chips.append(chip);
+    }
+    more.textContent=expanded?'접기':'나머지 '+fmt(items.length-cap)+'개 펼치기';
+ }
+ draw();
+ if(items.length>cap)article.append(more);
+ return article;
+}
+function render(){
+ const box=$('results');box.replaceChildren();
+ const pages=Math.ceil(found.length/pageSize),start=page*pageSize;
+ for(const w of found.slice(start,start+pageSize))box.append(card(w));
+ if(!pages)box.append(elem('p','일치하는 작품이 없어요. 태그, 표시 범위, 작품 번호를 확인해 보세요.','empty'));
+ for(const id of ['pager','foot']){
+    const nav=$(id);nav.replaceChildren();nav.hidden=pages<=1;
+    if(pages<=1)continue;
+    function step(d){page+=d;render();$('count').scrollIntoView({block:'start'})}
+    const prev=button('← 이전',()=>step(-1)),next=button('다음 →',()=>step(1));
+    prev.disabled=!page;next.disabled=page+1>=pages;
+    nav.append(prev,elem('span',fmt(page+1)+' / '+fmt(pages)),next);
+ }
+}
+for(const id of ['q','id','scope','sort'])$(id).oninput=refresh;
+$('clear').onclick=()=>{
+ $('q').value=$('id').value='';$('scope').value='all';$('sort').value='id';refresh();
+};
+refresh();
+</script>
+</body>
+</html>

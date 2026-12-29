@@ -1,0 +1,2 @@
+reference,trial,rounds,cases,candidates,previous_s,optimized_s,gain_pct,before_selected,after_selected,omitted,added,changed,matching_labels,category_f1,same_text,min_free_gib
+cache4,turboFwd,2,12,832,41.28,45.44,10.09,284,284,0,0,0,832,1.0,12,14.55

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Violet · OCR 태그 정밀도 검토</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1140px;padding:28px 20px 60px;color:#272538;background:#f7f7fb;font:15px/1.6 system-ui,sans-serif;word-break:keep-all}a{color:#6035b6;text-decoration:none}header,nav,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,footer{justify-content:space-between}header strong{color:#643bba;font-size:21px}h1{letter-spacing:-1px;font-size:30px;margin:26px 0 5px}p,small{color:#66647a}p{margin:0 0 18px}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:20px 0}.stats div,section{padding:18px 20px;background:white;border:1px solid #e4e2ee;border-radius:15px}.stats div:first-child{background:#efeafe;color:#562bb2}.stats b{display:block;font-size:26px;margin:4px 0}input,select,button{padding:9px 12px;font:inherit;border:1px solid #d8d5e5;border-radius:8px;color:inherit;background:white}input{flex:1;min-width:150px}button,select,summary{cursor:pointer}button:hover{background:#f4efff}button:disabled{opacity:.35}summary{padding:13px 0;display:grid;align-items:center;grid-template-columns:110px minmax(125px,1fr) 1.5fr 1.3fr;gap:9px}details{border-top:1px solid #ebe9f3}summary strong{color:#5636ae}summary span{color:#777383;font-size:14px}em{font:inherit;width:fit-content;background:#e4f6ef;color:#165e47;padding:2px 9px;border-radius:6px;font-size:14px}em.bad{background:#fff1e3;color:#974219}em.hold{background:#f1eff9;color:#615680}mark{background:#e2d7ff;color:#42247c}details div{padding:9px 14px;margin-bottom:10px;overflow-wrap:anywhere;word-break:break-word;background:#faf9fd;border-radius:7px}#count{margin:14px 0}footer{border-top:1px solid #ebe9f3;padding-top:14px} @media(max-width:680px){.stats{grid-template-columns:1fr;gap:6px}.stats div{padding:10px 14px}.stats b{font-size:20px}summary{grid-template-columns:1fr 1fr}section{padding:12px}select{max-width:100%}}
+</style>
+<header><strong>Violet　/　OCR</strong><nav><a href="by-work.json">개선본 JSON</a><a href="sample.csv">표본 CSV</a><a href="review-queue.csv">검토 목록</a></nav></header>
+<h1>태그 정밀도 검토</h1>
+<p>499편에서 뽑은 태그 1,000건을 OCR 대사와 대조했습니다. 아래 정밀도는 판단을 유보한 건을 제외합니다.</p>
+<div class="stats" id="stats"></div>
+<p>평가용 작품은 규칙을 조정할 때 사용하지 않았습니다. 원문을 검토한 Codex의 판단이며, 정답 자료에 의한 검증은 아닙니다. 행을 누르면 성인용 표현이 포함된 대사가 열립니다.</p>
+<section><nav>
+<input id="q" placeholder="작품 번호 또는 태그 검색" aria-label="작품 또는 태그">
+<select id="split" aria-label="표본 구분"><option value="">전체 표본</option><option value="test">평가용</option><option value="dev">개선용</option></select>
+<select id="filter" aria-label="판정"><option value="">전체 판정</option><option value="wrong">오분류</option><option value="unknown">판단 유보</option><option value="hit">규칙이 잡은 오분류</option><option value="miss">규칙이 놓친 오분류</option><option value="loss">잘못 보류한 태그</option><option value="ok">근거 있음</option></select>
+<button id="clear">초기화</button></nav><div id="count"></div><div id="rows"></div>
+<footer><button id="prev">이전</button><span id="page"></span><button id="next">다음</button></footer></section>
+<script id="data" type="application/json">%%DATA%%</script>
+<script>
+const $=id=>document.getElementById(id),{rows,stats,labels}=JSON.parse($('data').textContent),s=stats.test;
+function el(tag,str){const n=document.createElement(tag);n.textContent=str;return n}
+for(const [name,num,sub] of [['평가용 정밀도',s.baseline.precision_excluding_uncertain+'% → '+s.rule.precision_excluding_uncertain+'%',s.works+'편 · '+s.baseline.n+'건'],['오분류 감소',s.baseline.wrong+'건 → '+s.rule.wrong+'건','맞는 태그 '+s.held.ok+'건도 보류'],['전체 표본의 근거 있음',stats.all.baseline.ok+' / 1,000건','오분류 '+stats.all.baseline.wrong+'건 · 유보 '+stats.all.baseline.uncertain+'건']]){
+ const box=el('div',name);box.append(el('b',num),el('small',sub));$('stats').append(box);
+}
+let page=0,list=[];
+function card(r){
+ const d=el('details',''),h=el('summary',''),label=el('em',labels[r.ref]);
+ label.className=r.ref===1?'':r.ref===0?'hold':'bad';
+ h.append(el('span','#'+r.work_id),el('strong',r.term+'　⌄'),label,el('span',r.risk?'규칙 보류 · '+r.risk:'규칙 통과'));d.append(h);
+ d.append(el('p',(r.split==='dev'?'개선용':'평가용')+' · '+r.category+' · '+r.pages+'쪽에서 발견 · 별도 모델 판정 '+(r.vote===1?'채택':'보류')+' · 최종 '+(r.ref===1?'유지':r.ref===0?'검토 필요':'제외')));
+ for(const l of r.lines){const quote=el('div','');quote.append(el('small',l.page+'쪽 · '+l.line+'행　'));l.context.split(r.term).forEach((x,i)=>{if(i)quote.append(el('mark',r.term));quote.append(x)});d.append(quote)}
+ return d;
+}
+function draw(){
+ $('rows').replaceChildren(...list.slice(page*20,page*20+20).map(card));
+ $('count').textContent=list.length+'건　·　행을 눌러 대사 확인';
+ $('prev').disabled=!page;$('next').disabled=(page+1)*20>=list.length;
+ $('page').textContent=(page+1)+' / '+Math.max(1,Math.ceil(list.length/20));
+}
+function refresh(){
+ const q=$('q').value.trim().replace(/^#/,''),mode=$('filter').value,split=$('split').value;page=0;
+ list=rows.filter(r=>(!split||r.split===split)&&(r.term.includes(q)||String(r.work_id).includes(q))&&(!mode||({wrong:r.ref>1,unknown:r.ref===0,hit:r.risk&&r.ref>1,miss:!r.risk&&r.ref>1,loss:r.risk&&r.ref===1,ok:r.ref===1})[mode]));draw();
+}
+$('q').oninput=$('filter').onchange=$('split').onchange=refresh;
+$('clear').onclick=()=>{$('q').value=$('filter').value=$('split').value='';refresh()};
+for(const id of ['prev','next'])$(id).onclick=()=>{page+=id==='prev'?-1:1;draw();$('count').scrollIntoView()};
+refresh();
+</script></html>

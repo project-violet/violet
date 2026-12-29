@@ -1,0 +1,36 @@
+{
+  "works": 111576,
+  "lines": 46965809,
+  "concepts": 9909,
+  "reference": 16967,
+  "previous_decisions": {
+    "review": 14145,
+    "reject": 278,
+    "accept": 2444,
+    "absent": 100
+  },
+  "broad": {
+    "pairs": 260229,
+    "works": 71851,
+    "dev_pairs": 2750,
+    "dev_works": 727,
+    "overlap": 2444,
+    "types": 1266
+  },
+  "priority": {
+    "pairs": 122332,
+    "works": 48748,
+    "dev_pairs": 1309,
+    "dev_works": 504,
+    "overlap": 1208,
+    "types": 1151
+  },
+  "strict": {
+    "pairs": 26458,
+    "works": 18450,
+    "dev_pairs": 276,
+    "dev_works": 193,
+    "overlap": 257,
+    "types": 327
+  }
+}

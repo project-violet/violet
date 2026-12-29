@@ -1,0 +1,55 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>태그 관계 발굴 · 500쌍</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6fb;color:#202641;font:15px/1.6 system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:36px 4vw}h1{margin:4px 0 0;letter-spacing:-1px}
+small,p{color:#5b6479}b,small{font-weight:650}small{letter-spacing:.04em}
+header,nav,form{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+article,section{background:white;border:1px solid #e5e6f2;border-radius:14px;padding:16px}
+article{flex:1 0 155px}strong{display:block;font-size:24px}button,select,input{border:1px solid #d8dded;border-radius:9px;background:#fff;font:inherit;padding:7px 10px;cursor:pointer;color:inherit}
+input{flex:auto;min-width:150px;cursor:text}button.active{background:#5040b4;color:white}
+section{overflow:auto}table{border-collapse:collapse;text-align:left;width:100%;min-width:650px}
+th,td{padding:10px 6px;border-bottom:1px solid #eceef6}th{color:#636881;font-weight:500;font-size:13px}
+.good{color:#087868}.bad{color:#a34116}#total{color:#5145ab}p{max-width:860px}summary{cursor:pointer}details{margin:12px 0}
+</style><main>
+<small>VIOLET　 /　 OCR TAGS　 /　 500 PAIRS</small>
+<h1>태그 관계 발굴</h1>
+<p>Qwen4 35B의 판정과 모델 답을 가린 Codex 검토를 비교했습니다. 두 판정이 일치한 쌍도 실제 사전에 반영하지 않았습니다.</p>
+<header id="metrics"></header>
+<nav id="tabs"></nav>
+<form id="filter"><input type="search" id="q" placeholder="두 태그 중 일부 입력">
+<select id="src"><option value="">모든 발굴 경로</option><option value="vector">임베딩</option><option value="string">문자열</option><option value="co">동시 등장</option></select>
+<label><input style="min-width:auto" id="screen" type="checkbox"> 문맥·파편 검사 통과</label><select id="seen"><option value="0">사용 이력 전체</option><option value="1">한쪽 이상 사용</option><option value="2">양쪽 모두 사용</option></select></form>
+<section><b id="total"></b><table><thead><tr><th>태그 A</th><th>태그 B</th><th>Qwen</th><th>Codex</th><th>발굴 경로</th><th>동시 등장</th></tr></thead><tbody id="results"></tbody></table></section>
+<details><summary>표본과 수치 읽는 법</summary>
+<p>신규 후보 450쌍과 기존 사전 대조군 50쌍을 나눠 표시합니다. 대조군은 검색 결과에 없던 쌍도 강제로 넣었습니다. 신규 후보는 유사도 상위권 중심이라 전체 사전의 평균 품질을 대표하지 않습니다.</p>
+<p>문맥·파편 검사는 양쪽에 예문이 두 개 이상 있고, 사용 이력이 없는 표현의 앞부분을 떼면 기존 태그가 되는 경우를 일부 제외합니다. 같은 표본에서 고안한 탐색 조건이라 정상 표현도 제외될 수 있습니다.</p><p>편수는 111,576편의 기존 넓은 범위 태그에서 1,000편을 별도 최종본으로 교체한 뒤 계산했습니다. 0편인 표현도 OCR 후보 사전에는 있을 수 있습니다. 발굴 경로는 표본에 뽑힌 경로 하나를 표시합니다.</p>
+<p>병합 일치는 동의어와 표기 변형을 한 그룹으로 셉니다. 상하위 일치는 방향까지 맞아야 합니다. 보류는 일치한 병합에 포함하지 않습니다. Codex는 태그명 중심으로 검토하고 일부 애매한 쌍에서 OCR을 대조했습니다. 사람 검증은 거치지 않았습니다.</p>
+</details></main>
+<script>
+const [stats,rows]=/*DATA*/;
+const $=id=>document.getElementById(id),node=(tag,s)=>{const n=document.createElement(tag);n.textContent=s;return n};
+const label={S:'동의어',V:'표기 변형',A:'A가 상위',B:'B가 상위',D:'구분·무관',R:'연관',U:'보류'};
+const source={co:'동시 등장',vector:'임베딩',string:'문자열',control:'대조군'};
+const merge=x=>'SV'.includes(x),both=r=>merge(r.pred)&&merge(r.ref);
+const cards=[['신규 후보','450쌍'],['병합 제안 중 일치',stats.new.merge.correct+' / '+stats.new.merge.total],['상하위 제안 중 일치',stats.new.broader.correct+' / '+stats.new.broader.total],['기존 관계 중 일치',stats.control.strict.correct+' / 50']];
+for(let [name,v] of cards){const a=node('article',name);a.append(node('strong',v));$('metrics').append(a)}
+const tabs=[['동의어 일치',r=>r.pred==='S'&&r.ref==='S'],['병합 일치',both],['병합 주의',r=>merge(r.pred)&&!both(r)],['놓친 병합',r=>!merge(r.pred)&&merge(r.ref)],['상하위',r=>'AB'.includes(r.pred)],['연관',r=>r.pred==='R'],['신규 전체',()=>true],['대조군',()=>true]];
+let active=0;
+function draw(){
+ const ctrl=active===tabs.length-1;
+ $('src').disabled=ctrl;
+ const q=$('q').value.trim().normalize('NFC');
+ const found=rows.filter(r=>Boolean(r.truth)===ctrl&&(!$("screen").checked||r.screen)&&tabs[active][1](r)&&(ctrl||!$('src').value||r.source===$('src').value)&&r.counts.filter(Boolean).length>=Number($('seen').value)&&(r.a.includes(q)||r.b.includes(q))).sort((a,b)=>b.counts[0]+b.counts[1]-a.counts[0]-a.counts[1]);
+ $('total').textContent=tabs[active][0]+' · '+found.length+'쌍';
+ [...$('tabs').children].forEach((b,i)=>b.className=i===active?'active':'');
+ $('results').replaceChildren(...found.map(r=>{
+ const tr=node('tr','');
+ [r.a+' ('+r.counts[0]+')',r.b+' ('+r.counts[1]+')',label[r.pred],label[r.ref],source[r.source],r.both+'편'].forEach((s,i)=>{
+ const td=node('td',s);
+ if(i===2)td.className=both(r)||r.pred===r.ref?'good':'bad';tr.append(td)});
+ return tr}));
+}
+tabs.forEach(([name],i)=>{const b=node('button',name);b.onclick=()=>{active=i;draw()};$('tabs').append(b)});
+$('filter').onsubmit=e=>e.preventDefault();$('filter').oninput=draw;draw();
+</script></html>

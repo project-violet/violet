@@ -1,0 +1,98 @@
+<!doctype html><html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Violet · OCR 태그 비교</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f6f9;color:#242639;font:15px/1.6 system-ui,sans-serif;word-break:keep-all}
+main{max-width:1100px;margin:0 auto;padding:clamp(16px,4vw,48px)}h1{margin:10px 0 2px;font-size:clamp(25px,4vw,36px);letter-spacing:-.06em}
+header b{color:#6542bc;font-size:12px;letter-spacing:.14em}
+p{margin:6px 0 15px;color:#56586e}section,.row{border:1px solid #e3e3eb;border-radius:16px;background:white;padding:18px;margin:14px 0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(136px,1fr));gap:10px;margin:22px 0}
+.stats div{padding:16px;border-radius:14px;background:#242639;color:#d9d9ef;font-size:13px}
+.stats strong{display:block;font-size:26px;color:white;font-weight:650}
+.toolbar,.chips,nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center}nav{justify-content:center;margin:14px auto}
+input,select,button{font:inherit;border:1px solid #d4d4e1;border-radius:9px;background:white;padding:9px 12px;color:inherit;max-width:100%}
+input{flex:1;min-width:155px}button,summary{cursor:pointer}button:disabled{opacity:.4;cursor:auto}
+small{color:#616273}.tag{display:inline-block;padding:3px 9px;border-radius:7px;font-size:14px;background:#f0f0f5}
+.add{background:#ddf6eb;color:#145c49}.norm{background:#f0e9ff;color:#6032aa}.heading{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+details{border-top:1px solid #eeeef5;margin-top:12px;padding-top:12px}
+summary{font-weight:600;font-size:14px}li{margin:10px 0;overflow-wrap:anywhere}ol{padding-left:23px}
+table{border-collapse:collapse;font-variant-numeric:tabular-nums;width:100%;font-size:14px}
+th,td{padding:8px 4px;text-align:right;border-bottom:1px solid #eeeef5}th:first-child,td:first-child{text-align:left}
+@media(max-width:540px){section,.row{padding:12px}table{font-size:12px}td,th{padding:7px 2px}}
+</style>
+<main><header><b>VIOLET　 /　 OCR　 ·　 V4</b><h1>1,000편의 태그 변화</h1>
+<p>같은 작품의 V3와 V4를 비교합니다. 원문과 이전 결과는 별도로 보존했습니다.</p></header>
+<div id="stats" class="stats"></div>
+<section><strong>새 후보가 태그가 되기까지</strong>
+<table><thead><tr><th>경로</th><th>후보</th><th>Qwen</th><th>자동 통과</th><th>최종 추가</th></tr></thead><tbody id="routes"></tbody></table>
+<p id="method"></p><strong id="quality"></strong><p id="uncertainty"></p>
+<small id="caution"></small></section>
+<h2>작품별 비교</h2>
+<div class="toolbar"><input type="search" id="term" placeholder="작품 ID, 태그 또는 이전 표기" aria-label="작품 또는 태그 검색">
+<select id="mode" aria-label="변경 유형"><option value="new">추가가 있는 작품</option><option value="all">1,000편 전체</option><option value="alias">표기가 바뀐 작품</option><option value="held">보류가 있는 작품</option><option value="none">태그 없는 작품</option></select>
+<select id="route" aria-label="추가 경로"><option value="">모든 경로</option></select></div>
+<p><span class="tag">기존</span> <span class="tag norm">이전 표기 → 대표어</span> <span class="tag add">+ 새 태그</span></p>
+<small>원문 근거에는 성인용 표현이 포함될 수 있습니다. 펼치면 쪽과 행, 행 안에서 0부터 센 글자 위치를 확인할 수 있습니다.</small>
+<nav id="top"></nav><div id="list"></div><nav id="bottom"></nav>
+</main><script type="application/json" id="data">@@DATA@@</script>
+<script>
+'use strict';
+const [stats,names,works]=JSON.parse(document.getElementById('data').textContent);
+const by=id=>document.getElementById(id),fmt=x=>x.toLocaleString('ko-KR'),pct=x=>(100*x).toFixed(1)+'%';
+function el(tag,txt,cls){let e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e}
+const added=stats.final.assignments-stats.canonical.assignments;
+for (const [name,n] of [['V3 배정',stats.raw.assignments],['표기 통합 후',stats.canonical.assignments],['새로 추가',added],['V4 배정',stats.final.assignments],['고유 태그',stats.final.unique]]){
+ const card=el('div',name);card.append(el('strong',fmt(n)));by('stats').append(card)
+}
+for(const [k,name] of Object.entries(names)){
+ let r=stats.routes[k], tr=el('tr');
+ for(let x of [name,r.candidates,r.model,r.automatic,r.published])tr.append(el('td',fmt(x)));
+ by('routes').append(tr);let o=el('option',name);o.value=k;by('route').append(o)
+}
+by('method').textContent='기존 '+stats.rewritten+'건의 표기를 통일했고 작품 내 중복 '+(stats.raw.assignments-stats.canonical.assignments)+'건을 합쳤습니다. '+stats.changed+'편에 새 태그가 생겼습니다. 최종 추가에는 검토한 보류 후보의 복구도 포함됩니다.';
+const a=stats.audit, p=a.estimates;
+const c=a.confirmation;
+by('quality').textContent='규칙 개발에 쓰지 않은 자동 추가분의 정밀도 '+pct(c.precision)+'　·　95% 구간 '+a.confirmation_interval.map(pct).join(' ~ ');
+by('uncertainty').textContent=c.n+'건 중 확인 '+c.good+'건, 오류 '+c.errors+'건, 불명 '+c.unknown+'건입니다. 불명까지 실패로 보면 '+pct(c.lower)+'입니다. 기존 '+pct(p.baseline.value)+'에서 자동판 전체 추정치는 '+pct(p.combined.value)+'로 바뀌었습니다.';
+by('caution').textContent='Codex가 OCR 문맥을 판독했습니다. 자동 추가 '+a.added.n+'건 중 오류와 불명 '+stats.stopped_after_review+'건을 보류하고, 보류 후보에서 '+stats.confirmed_from_held+'건을 복구했습니다. 검토 후 최종본의 정밀도는 별도로 측정하지 않았습니다.';
+let page=0;const size=12;
+function show(reset=false){
+ if(reset)page=0;
+ let q=by('term').value.trim(),mode=by('mode').value,route=by('route').value;
+ let rows=works.filter(([k,old,norm,delta])=>{
+   let opts=delta.filter(d=>!route||route===d[1]);
+   if(route&&!opts.some(d=>mode==='held'?!d[2]:d[2]))return false;
+   if(mode==='new'&&!opts.some(d=>d[2])||mode==='held'&&!opts.some(d=>!d[2])||
+     mode==='alias'&&!norm.length||mode==='none'&&(old.length||delta.some(d=>d[2])))return false;
+   return k.includes(q)||old.some(t=>t.includes(q))||norm.some(t=>t[0].includes(q))||
+     opts.some(d=>(mode==='held'?!d[2]:d[2])&&d[0].includes(q))
+ });
+ let pages=Math.max(1,Math.ceil(rows.length/size));
+ for(let id of ['top','bottom']){
+   let back=el('button','이전'),next=el('button','다음');back.disabled=!page;next.disabled=page>=pages-1;
+   back.onclick=()=>{page--;show();by('top').scrollIntoView()};next.onclick=()=>{page++;show();by('top').scrollIntoView()};
+   by(id).replaceChildren(back,el('span',fmt(rows.length)+'편　'+(page+1)+' / '+pages),next)
+ }
+ let list=by('list');list.replaceChildren();
+ for(let [k,old,norm,delta] of rows.slice(page*size,(page+1)*size)){
+  let card=el('article',undefined,'row'),head=el('div',undefined,'heading'),tags=el('div',undefined,'chips');
+  let fresh=delta.filter(d=>d[2]),held=delta.filter(d=>!d[2]);
+  head.append(el('strong','작품 '+k),el('small','표기 통합 후 '+old.length+'개　→　'+(old.length+fresh.length)+'개'));
+  for(let [t] of fresh)tags.append(el('span','+ '+t,'tag add'));
+  for(let [x,y] of norm)tags.append(el('span',x+' → '+y,'tag norm'));
+  for(let t of old)if(!norm.some(v=>v[1]===t))tags.append(el('span',t,'tag'));
+  card.append(head,tags);
+  for(let [group,title] of [[fresh,'추가 근거'],[held,'보류 근거']]){
+   if(!group.length)continue;
+   let detail=el('details'),ol=el('ol');detail.append(el('summary',title+' '+group.length+'건'));
+   for(let [t,r,keep,status,pos,quote] of group){
+    let li=el('li');li.append(el('strong',t+' · '+names[r]+'　'),el('small',status+'　'+pos),el('div',quote));ol.append(li)
+   }
+   detail.append(ol);card.append(detail)
+  }
+  list.append(card)
+ }
+}
+for(let id of ['mode','route','term'])by(id).oninput=()=>show(true);show()
+</script></html>

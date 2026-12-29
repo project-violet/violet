@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Violet · 태그 사전</title>
+<style>
+:root{--ink:#20223a;--sub:#60657a;--line:#e2e4ed;--violet:#5b42bc;--light:#f0edff;--green:#0b7661}
+*{box-sizing:border-box}
+body{margin:0;background:#f6f7fa;color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",system-ui,sans-serif;word-break:keep-all}
+main{max-width:1390px;margin:auto;padding:32px 4vw}
+header,nav,.row,.tools,.tabs,.foot{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header,.row,.foot{justify-content:space-between}
+.brand{display:flex;align-items:center;gap:11px}
+.logo{color:white;background:var(--violet);display:grid;place-items:center;width:39px;height:39px;border-radius:12px}
+h1,h2,h3,p{margin:0}h1,h2,h3{letter-spacing:-.045em}h1{font-size:24px}h2{font-size:25px}h3{font-size:16px}
+small,.muted,p,.foot{color:var(--sub)}small{font-size:12px}
+a{color:var(--violet);text-decoration:none}a:hover{text-decoration:underline}
+button,select,input{font:inherit;color:inherit;border-radius:8px;padding:8px 11px;border:1px solid var(--line);background:white;cursor:pointer}
+button:hover{color:var(--violet);background:#f5f2ff}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #b1a5ec}
+input{cursor:text;min-width:120px;flex:1}button:disabled{opacity:.36;cursor:default}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);margin:24px 0 15px;gap:12px}
+.box,.card,section{border:1px solid var(--line);background:white;border-radius:15px;min-width:0}
+.card{padding:14px 18px;color:var(--sub)}.card strong{color:var(--ink);display:block;font-size:26px;letter-spacing:-.045em;font-weight:680}
+.tabs{gap:4px;border-bottom:1px solid #dfe1eb;margin:12px 0 18px}
+.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;padding:11px 16px;background:transparent;font-size:15px;color:var(--sub)}
+.tabs .on{border-color:var(--violet);color:var(--violet);font-weight:700}
+.box,section{padding:20px}
+.layout{display:grid;grid-template-columns:minmax(240px,310px) minmax(0,1fr);gap:16px;align-items:start}
+[hidden]{display:none!important}
+.search{padding:14px}.search input,.search select{width:100%}
+#matches{margin:6px -4px;max-height:552px;overflow:auto}
+.match{display:flex;align-items:center;justify-content:space-between;text-align:left;border:0;border-radius:7px;padding:9px 10px;width:100%;gap:10px}
+.match span{font-size:15px;font-weight:550;overflow-wrap:anywhere}.match small{font-size:12px}
+.match.on{background:var(--light);color:var(--violet)}
+#term{font-size:29px}.pill{display:inline-block;border-radius:7px;padding:4px 9px;background:var(--light);font-size:12px;color:var(--violet);font-weight:620}
+.chip{padding:5px 9px;font-size:13px}.chip.on{border-color:var(--violet);color:var(--violet);background:var(--light)}
+.tools{margin:12px 0}.tight{gap:6px}.line{height:1px;background:var(--line);margin:15px 0}
+.scroll{overflow:auto}#graph{display:block;min-width:560px;width:100%}
+.plot{margin-top:12px;background:radial-gradient(#e6e6f1 .75px,transparent .9px) 0 0 / 14px 14px,#fbfbfe;border:1px solid #eaeaf3;border-radius:12px}
+.plot g[role=button]{cursor:pointer}.plot g[role=button]:hover rect,.plot g[role=button]:focus rect{stroke:var(--violet);stroke-width:2}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;white-space:nowrap}
+td,th{padding:10px 9px;text-align:left;border-bottom:1px solid #ebeef4}th{color:var(--sub);font-weight:550;font-size:13px}
+td:first-child{font-weight:560}.termLink{padding:2px 4px;border:0;color:var(--violet);font-weight:600}
+#forms table{margin:6px 0}#forms td{padding:8px}
+.good{color:var(--green);font-weight:640}.warn{color:#a14126}.foot{padding:15px 0 0}
+#detail{min-height:385px}.desc{margin:6px 0 12px}
+@media(max-width:840px){main{padding:18px 3vw}.layout{grid-template-columns:1fr}#matches{max-height:162px}.box,section{padding:13px}.tabs button{padding:10px}.card{padding:10px 12px}.card strong{font-size:22px}.stats{gap:7px}.search{padding:12px}}
+@media(max-width:560px){.stats{grid-template-columns:1fr 1fr}.tabs{gap:0}.tabs button{padding:8px;font-size:14px}h1{font-size:21px}.tools select{max-width:100%}}
+</style>
+</head>
+<body><main>
+<header><div class="brand">
+<div class="logo"><svg width="26" height="26" viewBox="0 0 28 28" aria-hidden="true"><path d="M6 6L14 22L22 6" stroke="white" fill="none" stroke-width="2.5"/><g fill="white"><circle cx="6" cy="6" r="3"/><circle cx="14" cy="22" r="3"/><circle cx="22" cy="6" r="3"/></g></svg></div>
+<div><h1>Violet 태그 사전</h1><small id="edition">5 · 6단계　로컬 실험판</small></div></div>
+<nav id="files"><a href="../lex-stage4/index.html">표기 복원</a><a href="lookup.csv">사전 CSV</a><a href="lexicon.sqlite">SQLite</a></nav></header>
+<div class="stats" id="stats"></div>
+<div id="delta" hidden></div>
+<div id="tabs" class="tabs"></div>
+<div id="explore" class="layout">
+<div class="box search">
+<input id="find" type="search" aria-label="표기 검색" placeholder="단어 또는 동의어 검색">
+<div class="tools"><select id="scope" aria-label="사전 범위"><option value="all">전체 검색 표기</option><option value="linked">관계가 있는 대표어</option><option value="syn">동의어만</option><option value="fresh">새로 수록한 대표어</option><option value="spell">교정·표기 변형</option></select></div>
+<div class="row"><small id="size"></small><button class="chip" id="clear">검색 초기화</button></div>
+<div id="matches"></div>
+<div class="row"><button class="chip" id="back">← 이전</button><small id="page"></small><button class="chip" id="more">다음 →</button></div>
+</div>
+<section id="detail"></section></div>
+<section id="browse" hidden>
+<div class="row"><h2 id="title"></h2><a id="download">목록 CSV</a></div>
+<p id="intro" class="desc"></p>
+<div class="tools"><input id="q" type="search" aria-label="목록 내 검색" placeholder="목록에서 검색"><select id="category" aria-label="구분"></select><select id="state" aria-label="상태"></select></div>
+<div class="scroll"><table><thead id="cols"></thead><tbody id="body"></tbody></table></div>
+<div class="foot"><button id="prev">← 이전</button><span id="count"></span><button id="next">다음 →</button></div></section>
+<div class="foot"><span>등장 작품 수는 OCR 순위 파일에서 해당 표기가 나온 작품 수다. 표기별 수치에는 중복 작품이 있을 수 있다.</span><a href="summary.json">상세 집계 ↗</a></div>
+</main>
+<script>
+const {stats:s,concept,lookup,link,evidence,proposal,occurrence}=__PAYLOAD__;
+const $=id=>document.getElementById(id);
+const fmt=n=>n.toLocaleString('ko-KR');
+function el(tag,text='',cls=''){const e=document.createElement(tag);e.textContent=text;e.className=cls;return e}
+function btn(text,fn,cls){const e=el('button',text,cls);e.onclick=fn;return e}
+const byForm=new Map(lookup.map(r=>[r[0],r])), tags=new Map(concept.map(r=>[r[0],r]));
+const occur=new Map(occurrence.map(([w,n,c,h])=>[w,[n,c,h]]));
+const grouped=new Map(),adj=new Map();
+function push(map,k,v){if(!map.has(k))map.set(k,[]);map.get(k).push(v)}
+for(const r of lookup)push(grouped,r[1],r);
+const syn=r=>['동의어','기존 동의어'].includes(r[2]);
+for(const [a,k,b] of link){
+ push(adj,a,[k==='broader'?'상위':k==='related'?'연관':'구분',b]);
+ push(adj,b,[k==='broader'?'하위':k==='related'?'연관':'구분',a]);
+}
+const byOrigin=new Map(evidence.map(r=>[r[0],r]));
+for(const [t,n] of [['대표 태그',s.concepts],['검색 표기',s.forms],['동의어 연결',s.synonyms],['태그 관계',link.length]]){
+ const card=el('div',t,'card');card.append(el('strong',fmt(n)));$('stats').append(card)
+}
+if(s.scale){
+ $('edition').textContent='OCR 상위 '+fmt(s.scale)+'개 · 로컬 실험판';
+ $('files').replaceChildren();
+ for(const [name,file] of [['새 표기','additions.csv'],['후보','candidates.csv'],['표본','audit.csv'],['사전 CSV','lookup.csv'],['SQLite','lexicon.sqlite']]){
+  const a=el('a',name);a.href=file;$('files').append(a)
+ }
+ const summary=$('delta');summary.hidden=false;summary.className='box';
+ summary.append(el('h2','이번에 늘어난 대표 태그　+'+fmt(s.concepts-s.old_concepts)),
+   el('p','기존 사전 밖에서 '+fmt(s.new_candidates)+'개를 제안했고, 별도 검토와 일치한 '+fmt(s.new_words)+'개 중 '+fmt(s.new_syn)+'개는 동의어로 연결했어. 철자를 확인한 '+fmt(s.spellings)+'개는 검색 표기로 추가했어.','desc'));
+ summary.append(el('small','Qwen4 35B의 단어 판정과 Codex의 검토를 비교했어. 각 작품에 어울리는지는 평가하지 않았어.'));
+ const actions=el('div','','tools tight');
+ for(const [name,st] of [['새 대표어','신규 대표어'],['새 동의어','신규 동의어'],['복원 표기','신규 표기'],['검토 대기','태그 검토 대기'],['교정 검토','교정 검토'],['검토 불일치','검토 불일치'],['재확인 보류','재확인 보류']]){
+  if(s.states[st])actions.append(btn(name+' '+fmt(s.states[st]),()=>{switchTab(4);$('category').value=st;renderList()},'chip'))
+ }
+ summary.append(actions)
+}
+const color={'동의어':['#efebff','#5b40b1'],'상위':['#e7f0ff','#2055a5'],'하위':['#ddf5ec','#07654f'],'연관':['#fcf0d9','#895314'],'구분':['#faeaf0','#9f3657']};
+const svgNS='http://www.w3.org/2000/svg';
+function svg(name,attrs,text){
+ const n=document.createElementNS(svgNS,name);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);
+ if(text)n.textContent=text;return n
+}
+function graph(t,edges){
+ const sorted=Object.keys(color).flatMap(k=>edges.filter(([kind])=>kind===k));
+ const left=sorted.filter(([k])=>k==='동의어'||k==='상위');
+ const right=sorted.filter(([k])=>k!=='동의어'&&k!=='상위');
+ if(left.length===0&&right.length>4)left.push(...right.splice(Math.ceil(right.length/2)));
+ const h=Math.max(180,Math.max(left.length,right.length)*46+20);
+ const root=svg('svg',{id:'graph',viewBox:'0 0 760 '+h,role:'group','aria-label':t+'의 동의어와 직접 관계'});
+ function node(x,y,k,w){
+   const [fill,ink]=color[k],g=svg('g',{role:'button',tabindex:0,'aria-label':k+' '+w});
+   g.append(svg('rect',{x,y:y-17,rx:9,width:216,height:34,fill:'white',stroke:'#d7dbe9'}),
+            svg('rect',{x:x+5,y:y-12,width:55,height:24,rx:6,fill}),
+            svg('text',{x:x+32,y:y+4,'text-anchor':'middle',fill:ink,'font-size':12,'font-weight':600},k),
+            svg('text',{x:x+70,y:y+5,fill:'#23243b','font-size':w.length>9?12:14,'font-weight':580},w));
+   g.onclick=()=>openTerm(w);g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openTerm(w)}};
+   root.append(g)
+ }
+ for(const [col,items] of [left,right].entries()){
+   items.forEach(([k,w],i)=>{
+     const y=h/2+(i-(items.length-1)/2)*46;
+     const path=col?'M460 '+h/2+' C505 '+h/2+' 485 '+y+' 526 '+y:'M300 '+h/2+' C255 '+h/2+' 275 '+y+' 234 '+y;
+     root.append(svg('path',{d:path,fill:'none',stroke:color[k][1],'stroke-opacity':.44,'stroke-width':1.7,'stroke-dasharray':k==='구분'?'5,4':'none'}));
+     node(col?526:18,y,k,w)
+   })
+ }
+ root.append(svg('rect',{x:298,y:h/2-24,width:164,height:48,rx:12,fill:'#5743ad'}),
+             svg('text',{x:380,y:h/2+6,'text-anchor':'middle','font-size':t.length>8?14:18,fill:'white','font-weight':650},t));
+ const box=el('div','','plot scroll');box.append(root);return box
+}
+function row(table,cells,head=false){
+ const tr=el('tr');
+ for(const val of cells){const c=el(head?'th':'td');if(typeof val==='object')c.append(val);else c.textContent=val;tr.append(c)}
+ table.append(tr)
+}
+let selected='임신',leftPage=0,tab=0,listPage=0;
+const names=['사전 탐색','동의어','관계 목록','판정 비교','원문·보류'];
+const buttons=names.map((title,i)=>btn(title,()=>switchTab(i)));
+$('tabs').append(...buttons);
+function openTerm(w){
+ selected=w;$('find').value=w;$('scope').value='all';leftPage=0;switchTab(0)
+}
+function ref(w){return byForm.has(w)||tags.has(w)?btn(w,()=>openTerm(w),'termLink'):w}
+function show(w){
+ const pane=$('detail');pane.replaceChildren();
+ if(!w){
+   pane.append(el('h2','일치하는 검색 표기가 없어'),el('p','3단계에서 보류된 원문이나 미등록 교정 후보도 확인할 수 있어.','desc'),
+     btn('원문·보류에서 찾기',()=>{switchTab(4);$('q').value=$('find').value;renderList()}));return
+ }
+ const t=byForm.get(w)?.[1]||w;
+ const forms=grouped.get(t)||[], edges=[...forms.filter(syn).map(r=>['동의어',r[0]]),...(adj.get(t)||[])];
+ const line=el('div','','row'),title=el('h2',t);title.id='term';
+ line.append(title,el('span',tags.get(t)[1],'pill'));
+ pane.append(line,el('p',w===t?'검색 표기 '+forms.length+'개 · 직접 관계 '+(adj.get(t)||[]).length+'개':w+' → '+t+'　·　'+byForm.get(w)[2],'desc'));
+ const quick=el('div','','tools tight');
+ for(const key of ['임신','교사','여친','고교생','마법','학교'])quick.append(btn(key,()=>openTerm(key),'chip'+(key===w?' on':'')));
+ pane.append(quick,el('h3','연결된 태그'));
+ if(edges.length)pane.append(graph(t,edges));else pane.append(el('p','확인된 동의어나 직접 관계가 아직 없어.','desc'));
+ const panel=el('div','','scroll');panel.id='forms';
+ const table=el('table');
+ row(table,['표기','연결 근거','OCR 등장 작품','OCR 순위'],true);
+ for(const [a,b,reason] of [...forms].sort((x,y)=>Number(y[0]===t)-Number(x[0]===t))){
+   const obs=occur.get(a);
+   row(table,[ref(a),reason,obs?fmt(obs[1])+'편':'—',obs?fmt(obs[0]):'—'])
+ }
+ panel.append(table);
+ pane.append(el('div','','line'),el('h3','검색 표기와 등장 빈도'));
+ if(forms.length)pane.append(panel);else pane.append(el('p','관계에만 쓰이는 노드로 검색 표기가 등록되지 않았다.'));
+ const jump=el('div','','tools');
+ jump.append(btn('관계 판정 보기',()=>{switchTab(3);$('q').value=w;renderList()},'chip'));
+ if(byOrigin.has(w))jump.append(btn('원문 판정 보기',()=>{switchTab(4);$('q').value=w;renderList()},'chip'));
+ pane.append(jump);
+}
+const indexed=[...lookup,...concept.filter(r=>!r[2]).map(([t])=>[t,t,'관계 전용'])];
+function search(keep=false){
+ const filter=$('scope').value,q=$('find').value.trim().normalize('NFC');
+ let list=indexed.filter(r=>{
+   if(filter==='all'&&r[2]==='관계 전용'&&q!==r[0])return false;
+   if(filter==='syn'&&!syn(r))return false;
+   if(filter==='fresh'&&!(r[0]===r[1]&&r[2]===(s.scale?'10만 · 검토 일치':'3단계 양쪽 일치')))return false;
+   if(filter==='spell'&&!['4단계 표기','10만 · 표기 복원','기존 표기','표기','오타'].includes(r[2]))return false;
+   if(filter==='linked'&&!(r[0]===r[1]&&adj.has(r[1])))return false;
+   return !q||r[0].includes(q)||r[1].includes(q)
+ });
+ const priority=r=>r[0]===q?0:r[1]===q?1:r[0].startsWith(q)?2:3;
+ if(q)list.sort((a,b)=>priority(a)-priority(b)||a[0].length-b[0].length);
+ const n=list.length,max=Math.max(1,Math.ceil(n/30));
+ leftPage=Math.min(max-1,Math.max(0,leftPage));
+ const part=list.slice(leftPage*30,leftPage*30+30);
+ if(!keep||!part.some(r=>r[0]===selected))selected=part[0]?.[0]||'';
+ $('matches').replaceChildren();
+ for(const [w,t,k] of part){
+   const item=btn('',()=>{selected=w;search(true)},'match'+(w===selected?' on':''));
+   item.append(el('span',w),el('small',w===t?k:'→ '+t));$('matches').append(item)
+ }
+ $('size').textContent=fmt(n)+'개';$('page').textContent=(leftPage+1)+' / '+max;
+ $('back').disabled=leftPage===0;$('more').disabled=leftPage===max-1;
+ if(!keep)$('matches').scrollTop=0;show(selected)
+}
+const rel={broader:'상하위',related:'연관',distinct:'구분'};
+const src={new:s.scale?'신규 후보끼리':'신규 대표어',vector:'임베딩',suffix:'접미어',prior:'이전 표본',extra:'추가 탐색',control:'대조군'};
+const codes={S:'동의어',V:'표기 차이',A:'왼쪽 상위',B:'오른쪽 상위',R:'연관',D:'구분',U:'불명','-':'—','':'—'};
+const state={'':'—',T:'태그',V:'오타 의심',F:'파편',U:'보류',X:'제외'};
+const reviews=evidence.map(([w,p,r,g,st,t,k,c,part,checked])=>[w,p,r,g,st,t,k,JSON.parse(c),JSON.parse(part),checked]);
+const tabs=[null,
+ {csv:'synonyms',info:'같은 대표어로 연결한 동의어와 약어만 표시한다. 단순 조사 차이와 오타는 사전 탐색에서 별도로 확인할 수 있다.',
+ data:lookup.filter(syn).sort((a,b)=>a[2].length-b[2].length),cols:['동의어','대표 태그','근거'],filters:['출처',r=>r[2]],words:r=>r.slice(0,2),
+ show:r=>[ref(r[0]),ref(r[1]),r[2]==='동의어'?'관계 검토':'기존 사전']},
+ {csv:'link',info:'상하위 관계는 왼쪽이 하위어, 오른쪽이 상위어다. 연관과 구분에는 방향이 없다. 관계만으로 검색 표기를 합치지 않는다.',
+ data:link,cols:['태그','관계','연결 태그','출처'],filters:['관계',r=>rel[r[1]],'출처',r=>r[3]],words:r=>[r[0],r[2]],
+ show:([a,k,b,o])=>[ref(a),k==='broader'?'하위 → 상위':rel[k],ref(b),o]},
+ {csv:'proposal',info:'역순 판정을 원래 순서로 환산했다. 포함 검사는 두 방향 질문을 따로 한 결과다. 확인된 쌍만 반영하며 기존 관계와 겹치면 하나로 저장한다.',
+ data:[...proposal].sort((a,b)=>Number(b[7]==='확인')-Number(a[7]==='확인')),cols:['왼쪽','오른쪽','정순','역순','포함 검사','별도 검토','결과','채택 경로','표본'],
+ filters:['판정',r=>r[7],'표본',r=>src[r[2]]],words:r=>r.slice(0,2),
+ show:([a,b,g,c,f,v,r,st,d,imp,route])=>[ref(a),ref(b),codes[f],codes[v],codes[imp],codes[r],el('span',st,st==='확인'?'good':''),route||'—',src[g]]},
+ {csv:'evidence',info:'3단계 '+fmt(evidence.length)+'개 원문을 모두 보존했다. 교정과 분리 후보는 참고용이다. 사전 연결이 확정된 경우 대표 태그에 표시된다.',
+ data:reviews,cols:['원문','3단계','별도 검토','상태','대표 태그','검토한 표기','교정 후보','분리 후보'],filters:['상태',r=>r[4],'3단계',r=>state[r[1]]],
+ words:r=>[r[0],r[5]||'',r[9],...r[7],...r[8]],show:([w,p,r,g,st,t,k,c,parts,checked])=>[ref(w),state[p],r==='V'?'복원':state[r],st,t?ref(t):'—',checked||'—',c.join(' · ')||'—',parts.join(' · ')||'—']}
+];
+function switchTab(i){
+ tab=i;buttons.forEach((b,j)=>b.className=j===i?'on':'');
+ $('explore').hidden=i!==0;$('browse').hidden=i===0;
+ if(!i){search(true);return}
+ const data=tabs[i];$('title').textContent=names[i];$('intro').textContent=data.info;
+ $('download').href=data.csv+'.csv';$('download').textContent=i===1?'동의어 CSV':'목록 CSV';
+ $('q').value='';
+ for(const [j,id] of ['category','state'].entries()){
+  const title=data.filters[j*2],fn=data.filters[j*2+1];
+  $(id).hidden=!fn;$(id).replaceChildren();
+  if(fn)for(const v of ['',...new Set(data.data.map(fn))]){
+    const o=el('option',v||'모든 '+title);o.value=v;$(id).append(o)
+  }
+  $(id).value='';
+ }
+ $('cols').replaceChildren();row($('cols'),data.cols,true);
+ listPage=0;renderList()
+}
+function renderList(){
+ const cfg=tabs[tab],q=$('q').value.trim().normalize('NFC');
+ const rows=cfg.data.filter(r=>(!q||cfg.words(r).some(t=>t.includes(q)))&&
+    (!$('category').value||cfg.filters[1](r)===$('category').value)&&
+    (!$('state').value||cfg.filters[3](r)===$('state').value));
+ const max=Math.max(1,Math.ceil(rows.length/30));
+ listPage=Math.min(max-1,Math.max(0,listPage));
+ $('body').replaceChildren();
+ for(const r of rows.slice(listPage*30,(listPage+1)*30))row($('body'),cfg.show(r));
+ $('count').textContent=fmt(rows.length)+'개 · '+(listPage+1)+' / '+max;
+ $('prev').disabled=listPage===0;$('next').disabled=listPage===max-1
+}
+for(const id of ['q','category','state'])$(id).oninput=()=>{listPage=0;renderList()};
+$('prev').onclick=()=>{listPage--;renderList()};$('next').onclick=()=>{listPage++;renderList()};
+for(const id of ['find','scope'])$(id).oninput=()=>{leftPage=0;search()};
+$('back').onclick=()=>{leftPage--;search()};$('more').onclick=()=>{leftPage++;search()};
+$('clear').onclick=()=>{$('find').value='';$('scope').value='all';leftPage=0;search()};
+openTerm('임신');
+</script></body></html>

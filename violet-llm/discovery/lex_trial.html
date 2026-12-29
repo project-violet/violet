@@ -1,0 +1,93 @@
+<!doctype html><html lang="ko">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>태그 사전 실험 01</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.6 system-ui;color:#1c2942;background:#f4f6fb}
+main{max-width:1160px;margin:auto;padding:36px 4vw}small{font-size:12px;letter-spacing:.1em;color:#596887}
+h1,h2,p{margin:6px 0 10px}h1,h2{letter-spacing:-.045em}h2{font-size:19px}
+p,summary{color:#59667e}button,input,select{font:inherit;color:inherit;cursor:pointer;background:white;border:1px solid #d3daed;padding:6px 12px;border-radius:8px}
+button.on{background:#5140b3;color:white}input{min-width:165px;flex:auto;cursor:text}
+header,nav,form,.title{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:16px 0}
+.title{justify-content:space-between;margin-top:0}.title nav{margin:0}
+section,article{background:white;border:1px solid #e3e7f0;border-radius:15px;padding:18px;overflow:auto;margin-bottom:15px}
+article{flex:1 0 150px;margin:0;color:#50617b}strong{display:block;color:#4539a5;font-size:24px;letter-spacing:-.03em}
+table{width:100%;min-width:680px;border-collapse:collapse;text-align:left}th,td{padding:10px 7px;border-bottom:1px solid #eaeef6}
+th{font-weight:550;color:#65718a;font-size:13px}td b{color:#007964}b,a{color:#5140b3}
+em{display:inline-block;background:#96d8cc;height:10px;border-radius:4px;margin-left:8px}details{margin:14px 0}summary{cursor:pointer}
+#more{margin:12px 0}td button{font-size:14px;color:#4539a5;background:#f2f0ff;border:0;padding:3px 6px}
+aside{padding:12px 16px;background:#f3f2fe;border-radius:10px;margin:10px 0;overflow-wrap:anywhere}
+</style>
+<main><small>VIOLET　 /　 어휘 실험　 /　 01</small>
+<h1>태그 후보를 어떻게 고를까?</h1>
+<p>원천 보존 → 후보 발굴 → LLM 분류 → 표기 교정 → 관계 검토 → 검색 사전</p>
+<header id="stats"></header>
+<section><div class="title"><h2>같은 수의 표현을 검토한 결과</h2><nav id="switch"></nav></div>
+<p id="pool"></p>
+<table><thead><tr><th>후보 선정</th><th>검토 수</th><th>독립 태그</th><th>교정 가능</th><th>모델 제안</th><th>양쪽 일치</th><th>일치율</th></tr></thead><tbody id="metrics"></tbody></table>
+<aside id="headline"></aside><p>독립 태그와 교정 가능 수는 별도 검토 기준입니다. 양쪽 일치는 Qwen과 Codex가 모두 원형 태그로 선택한 수이고, 일치율의 분모는 모델의 원형 제안 수입니다.</p>
+<details><summary>평가 방법과 한계</summary><p id="explain"></p>
+<p>세 방식은 같은 표현의 Qwen 판정을 공유합니다. 명사형과 통계 순위를 비교하며 혼합 방식은 명사형에 0.4, 비명사형 중 3음절 이상이고 자모 한 자리만 다른 3음절 이상 표현에 0.7, 나머지에 1을 곱해 낮은 순위를 먼저 봅니다. 실제 검색 정확도, 사람 기준 정밀도, 전체 사전의 재현율은 측정하지 않았습니다.</p></details></section>
+<section><h2>표현과 판정 확인</h2>
+<nav id="tabs"></nav>
+<form id="filter"><input id="q" type="search" placeholder="표현이나 대표어 검색"><select id="relation" hidden><option value="">모든 판정</option><option value="S">동의어</option><option value="V">표기 차이</option><option value="R">연관</option><option value="D">구분·불명</option></select><select id="arm"><option value="">세 방식 합집합</option><option value="A">A 명사형</option><option value="B">B 통계</option><option value="C">C 혼합</option></select><select id="noun"><option value="">형태 전체</option><option value="1">명사형</option><option value="0">명사형 밖</option></select></form>
+<aside id="ex"></aside><b id="count"></b>
+<table><thead id="head"></thead><tbody id="list"></tbody></table><button id="more">더 보기</button></section>
+<section><h2>기존 관계로 따로 점검</h2><p id="checks"></p>
+<p>이미 아는 쌍을 강제로 포함한 진단입니다. 교정 대조군에는 원문 인덱스의 받침 손실과 지정 오타가 섞여 있습니다. 자모 유사도는 3음절부터 계산했습니다. 진단용 정답은 신규 발견 수에 더하지 않았습니다.</p></section>
+<a href="review.csv">표현별 결과 CSV</a>　<a href="lookup.csv">검색 사전 CSV</a>　<a href="lexicon.sqlite">실험 SQLite</a>
+</main><script>
+const [s,rows,relations,dict]=/*DATA*/;
+const $=id=>document.getElementById(id),node=(tag,t)=>{const e=document.createElement(tag);e.textContent=t;return e},fmt=n=>n==null?'—':n.toLocaleString('ko-KR');
+const names={A:'A · 명사형 한정',B:'B · 통계 순위',C:'C · 혼합'};
+const lab={T:'독립 태그',V:'교정',F:'파편',U:'보류',X:'기존 제외'}, kinds={V:'표기 차이',S:'동의어',R:'연관',D:'구분·불명'};
+const method={vector:'임베딩',jamo:'자모',fixes:'기존 교정',syn:'기존 동의어',distinct:'기존 구분'};
+const opts=['양쪽 일치','놓친 태그','단독 제안','교정 검토','표본 전체','긴 표현','오타 대조군','관계 후보','사전 조회','신규 대표어','확인한 표기'];
+let pool='fresh',tab=0,limit=60;
+function button(t,fn){let b=node('button',t);b.onclick=fn;return b}
+function line(id,cells,type='td'){let tr=node('tr','');for(const x of cells){let td=node(type,'');td.append(x);tr.append(td)}$(id).append(tr);return tr}
+function lookup(t){return button(t,()=>{tab=8;$('q').value=t;refresh()})}
+for(const [name,value] of [['비교 대상', '6,000개 × 2'],['모델 분류',fmt(s.unique)+'개'],['신규 대표어 합계',fmt(s.result['신규 대표어']||0)+'개'],['관계 판정',fmt(s.pairs)+'쌍']]){
+ let a=node('article',name);a.append(node('strong',value));$('stats').append(a)}
+$('explain').textContent='모델은 '+s.timing.model+'입니다. 신규 대표어 합계는 개발·새 표본의 세 방식 합집합과 긴 표현에서 두 판정이 일치해 실험 사전에 추가된 수입니다. 정식 사전에는 반영하지 않았습니다.';
+let f=s.control.fixes,y=s.control.syn,d=s.control.distinct;
+$('checks').textContent='오타·복원 '+f.n+'개 중 자체 후보 경로에서 목표 쌍을 찾은 건 '+f.retrieved+'개, 그중 표기 차이 판정까지 받은 건 '+f.recovered+'개입니다. 기존 동의어 '+y.n+'개 중 '+(y.pred.S||0)+'개를 동의어로 맞혔고, 구분할 '+d.n+'쌍 중 '+((d.pred.S||0)+(d.pred.V||0))+'쌍을 잘못 묶으려 했습니다.';
+function refresh(){limit=60;draw()}
+function draw(){
+ const fresh=pool==='fresh';
+ $('pool').textContent=fresh?'기존 사전과 개발 표본을 뺀 상위 30만 중 무작위 6,000개에서 방식별 240개를 뽑았습니다.':'기존 6개 순위 구간에서 각 1,000개를 뽑은 개발 표본입니다. 기등록 표현이 포함됩니다.';
+ $('switch').replaceChildren();for(const [v,t] of [['fresh','새 표본'],['dev','개발 표본']]){const b=button(t,()=>{pool=v;tab=0;$('q').value='';refresh()});if(v===pool)b.className='on';$('switch').append(b)}
+ const u=s.combined[pool];
+ $('headline').textContent='세 방식에서 서로 다른 '+fmt(u.unique)+'개를 검토해 '+u.agreed+'개에 두 판정이 일치했습니다. 그중 '+u.outside_noun+'개는 명사형 조건 밖에서 찾았습니다.';
+ $('metrics').replaceChildren();
+ for(const k of 'ABC'){const r=s.arms[pool][k],b=node('b',r.agreed),bar=node('em','');bar.style.width=r.agreed+'px';b.append(bar);
+ line('metrics',[names[k],r.budget,r.direct,r.recoverable,r.suggested,b,r.suggested?(100*r.agreed/r.suggested).toFixed(1)+'%':'—'])}
+ [...$('tabs').children].forEach((e,i)=>e.className=tab===i?'on':'');
+ const q=$('q').value.trim().normalize('NFC'),a=$('arm').value,n=$('noun').value;
+ $('arm').hidden=$('noun').hidden=tab>=5;
+ $('relation').hidden=tab!==7;
+ let header,data;
+ $('ex').textContent='표현을 누르면 사전에 등록된 대표어와 검색 표기를 볼 수 있습니다. 편수는 문자열 출현 기준입니다.';
+ if(tab===9||tab===10){
+ $('ex').textContent=tab===9?'개발 표본과 새 표본, 긴 표현을 모두 포함합니다. 같은 표기가 기존 사전에 없던 경우만 표시합니다.':'Codex가 별도 대조해 실험 사전에 연결한 표기입니다. 모델의 자동 교정 점수에는 반영하지 않았습니다.';
+ header=['표현','대표어','출처','편수','Qwen','처리'];
+ data=rows.filter(r=>(tab===9?r.status==='신규 대표어':['표기','오타','동의어'].includes(r.status))&&(r.term.includes(q)||r.canonical.includes(q))).sort((a,b)=>b.works-a.works).map(r=>[r.term,r.canonical,r.probe==='long'?'긴 표현':r.group==='dev'?'개발 표본':'새 표본',fmt(r.works),lab[r.pred],r.status]);
+ }else if(tab===8){
+ const target=Object.hasOwn(dict,q)?dict[q]:'';
+ $('ex').textContent=target?'정확히 일치하는 대표어　'+target+'　/　등록된 검색 표기　'+Object.keys(dict).filter(w=>dict[w]===target).join(' · '):'기존 표준화 사전과 이번 실험에서 추가한 표기를 검색합니다. 미확정 관계와 복원 대조군은 자동으로 연결하지 않습니다.';
+ header=['검색 표현','대표어','유형'];data=Object.entries(dict).filter(([w,t])=>!q||w.includes(q)||t.includes(q)||t===target).sort((a,b)=>Number(b[1]===target)-Number(a[1]===target)).map(([w,t])=>[w,t,w===t?'대표어':'연결 표기']);
+ }else if(tab===7){
+ $('ex').textContent='한 쌍이 여러 경로에 해당할 수 있습니다. 검토 상태의 제안은 검색 결과에 반영하지 않았습니다.';
+ header=['표현','비교 대상','경로','Qwen','상태'];data=relations.filter(([a,b,m,y])=>(!$('relation').value||$('relation').value===y)&&(a.includes(q)||b.includes(q))).map(([a,b,m,y,v])=>[a,b,method[m],kinds[y],v]);
+ }else{
+ if(tab===5)$('ex').textContent='6~9음절 후보 79개를 별도로 평가했습니다. 이 표에서는 명사형과 비교 방식을 적용하지 않습니다.';
+ if(tab===6)$('ex').textContent='기존 복원 목표와 원형·오타·파편·보류 분류를 함께 표시합니다. 목표 제시와 독립 발굴을 구분해서 해석해 주세요.';
+ header=['표현','편수','방식','Kiwi','Qwen','별도 검토','처리'];
+ data=rows.filter(r=>(tab===6?r.probe==='repair':tab===5?r.probe==='long':r.group===pool&&r.arms&&r.arms.includes(a)&&(n===''||Number(r.noun)===Number(n))&&[r.pred==='T'&&r.ref==='T',r.pred!=='T'&&r.ref==='T',r.pred==='T'&&r.ref!=='T',r.pred==='V'||r.ref==='V',true][tab])&&[r.term,r.canonical,r.target].some(t=>t.includes(q))).sort((a,b)=>b.works-a.works).map(r=>[r.term,fmt(r.works),r.arms||'—',r.noun==null?'—':r.noun?'명사형':'그 외',lab[r.pred],r.ref==='V'?'→ '+r.target:lab[r.ref],r.status]);
+ }
+ $('count').textContent=opts[tab]+' · '+fmt(data.length)+'건';$('head').replaceChildren();line('head',header,'th');$('list').replaceChildren();
+ for(const row of data.slice(0,limit)){if(tab!==8)row[0]=lookup(row[0]);line('list',row)}
+ $('more').hidden=data.length<=limit;
+}
+for(let i of [9,10,0,1,2,3,4,5,6,7,8])$('tabs').append(button(opts[i],()=>{tab=i;$('q').value='';refresh()}));
+$('filter').onsubmit=e=>e.preventDefault();$('filter').oninput=refresh;$('more').onclick=()=>{limit+=60;draw()};draw();
+</script></html>

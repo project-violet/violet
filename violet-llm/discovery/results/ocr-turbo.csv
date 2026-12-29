@@ -1,0 +1,5 @@
+name,batches,errors,retries,empty_batches,n,seconds,candidates_s,gain_pct,tokens,prompt,selected,reference,omitted,added,changed,agreement,selection_f1,category_f1,out_of_range,duplicate,ambiguous,drafts,accepted,acceptance,slots,mtp,ubatch,min_gib,same_text,same_labels,cached,decode_tps,prefill_ms
+cache4,12,0,0,2,832,20.324,40.94,0.0,1997,5164,284,284,0,0,0,1.0,1.0,1.0,0,1,1,2072,1467,0.708,1,4,256,16.5,12,12,2028,133.31,450.48
+turboFwd,12,0,0,2,832,18.253,45.58,11.35,1997,5164,284,284,0,0,0,1.0,1.0,1.0,0,1,1,2192,1542,0.7035,1,8,256,15.7,12,12,2028,153.99,444.92
+cache4rev,12,0,0,2,832,19.988,41.62,1.68,1997,5317,284,284,0,0,0,1.0,1.0,1.0,0,1,1,2068,1468,0.7099,1,4,256,17.09,12,12,1875,137.47,460.42
+turboRev,12,0,0,2,832,18.365,45.3,10.67,1997,5317,284,284,0,0,0,1.0,1.0,1.0,0,1,1,2188,1543,0.7052,1,8,256,14.55,12,12,1875,154.54,458.13

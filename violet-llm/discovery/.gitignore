@@ -1,0 +1,9 @@
+# Keep local adjudication inputs and OCR-derived files in ignored outputs.
+*.tsv
+*.txt
+*.sqlite*
+*.log
+*.fscm
+*.gguf
+*.jsonl
+*.zip
