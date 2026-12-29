@@ -1,0 +1,100 @@
+<!doctype html><html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>태그 표준화 실험</title>
+<style>
+body{max-width:980px;margin:auto;padding:4vw;color:#202641;background:#f5f6fb;font:15px/1.6 system-ui}
+h1{letter-spacing:-1px;margin:4px 0}small,p{color:#5a6077}b{color:#5c42bb}
+button,select,input{background:white;color:inherit;font:inherit;border:1px solid #dcddeb;border-radius:9px;padding:7px 12px;cursor:pointer}
+button:hover,button.on{background:#5644b4;color:white}form,nav,#stats{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0;align-items:center}
+input[type=search]{flex:1;min-width:160px;cursor:text}
+#stats div{padding:14px 18px;background:white;border-radius:12px;flex:auto}
+strong{display:block;font-size:20px}section{background:white;border-radius:14px;padding:16px;margin-top:16px}
+table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:10px 5px;border-bottom:1px solid #eee;overflow-wrap:anywhere}
+th{font-size:13px;color:#696e84}td button,#details button{padding:2px 6px;margin:2px;font-size:14px;color:#5744ad;background:#f4f1ff;border:0}
+td button:hover,#details button:hover{background:#e3dfff}#more{margin:14px auto;display:block}#more[hidden]{display:none}
+</style>
+<small>VIOLET　 /　 OCR TAGS</small><h1>태그 표준화 실험</h1>
+<select id="ds"><option value="final">기존 최종본 · 1,000편</option><option value="v3">같은 작품 · V3</option><option value="recent">최근 36편 · 보류 포함</option></select>
+<div id="stats"></div>
+<nav><button id="browse">작품 검색</button><button id="synonyms">동의어 목록</button><button id="change">변경 내역</button><button id="review">검토 후보</button></nav>
+<form id="form"><input type="search" id="q" placeholder="태그 또는 작품 번호" list="tags"><datalist id="tags"></datalist>
+<label><input id="deep" type="checkbox"> 하위 태그 포함</label><button>검색</button></form>
+<nav id="examples"></nav><section id="details"></section>
+<section><b id="total"></b><table><thead id="head"></thead><tbody id="body"></tbody></table><button id="more">더 보기</button></section>
+<p>작품별 중복은 가장 높은 등급으로 표시합니다. 관련 태그는 검색 범위에 포함되지 않습니다. V3와 최종본은 같은 작품이며 최근 표본도 일부 겹칩니다.</p>
+<script>
+const [info,aliases,links,pending,data,synonyms]=/*DATA*/;
+const el=id=>document.getElementById(id), node=(tag,txt)=>{let x=document.createElement(tag);x.textContent=txt;return x};
+const fmt=n=>n.toLocaleString('ko-KR'), grade={priority:'우선',standard:'일반',wide:'확장',review:'보류'};
+let mode='browse',limit=60;
+function go(q,m='browse'){mode=m;limit=60;el('q').value=q;draw()}
+function chip(t){let b=node('button',t);b.onclick=()=>go(t);return b}
+function draw(){
+ const k=el('ds').value,rows=data[k],s=info.datasets[k],q=el('q').value.trim().normalize('NFC'),name=Object.hasOwn(aliases,q)?aliases[q]:q;
+ const changed=rows.filter(([,t,r])=>r.some(a=>a!==t)),works=rs=>new Set(rs.map(r=>r[0])).size;
+ const stats=el('stats');stats.replaceChildren();
+ for(let [label,v] of [['태그 종류',fmt(s.types)+' → '+fmt(s.unique)],['작품별 태그 합계',fmt(s.raw)+' → '+fmt(s.normalized)],['중복 정리',s.duplicates+'건'],['표기 변경',works(changed)+'편']]){
+ let d=node('div',label);d.append(node('strong',v));stats.append(d)}
+ for(let m of ['browse','synonyms','change','review'])el(m).className=m===mode?'on':'';
+ const d=el('details');d.replaceChildren();el('deep').disabled=mode==='review';
+ const targets=new Set([name]);
+ if(el('deep').checked)for(let parent of targets)for(let [a,r,b] of links)if(r==='broader'&&b===parent)targets.add(a);
+ let result,header,caption;
+ const syn=mode==='synonyms';
+ el('deep').disabled=syn||mode==='review';
+ el('examples').style.display=syn?'none':'flex';
+ el('q').placeholder=syn?'대표어 또는 동의어 일부 입력':'태그 또는 작품 번호';
+ el('q').setAttribute('list',syn?'synTags':'tags');
+ if(syn){
+ d.textContent='사전에 등록한 동의어와 줄임말만 모았습니다. 괄호는 선택한 표본에서 해당 표현이 원본 태그로 나온 편수입니다. 통합 편수는 조사와 오타까지 정리한 대표 태그 기준입니다. 단어를 누르면 작품을 볼 수 있습니다.';
+ const raw=new Map(),counts=new Map();
+ for(const [,t,words] of rows){
+ counts.set(t,(counts.get(t)||0)+1);
+ for(const word of new Set(words))raw.set(word,(raw.get(word)||0)+1);
+ }
+ const entries=Object.entries(synonyms).filter(([t,words])=>[t,...words].some(w=>w.includes(q)))
+ .sort(([a],[b])=>(counts.get(b)||0)-(counts.get(a)||0)||a.localeCompare(b,'ko'));
+ const term=w=>{let b=chip(w);b.textContent=w+' ('+(raw.get(w)||0)+')';return b};
+ result=entries.map(([t,words])=>{
+ const list=node('div','');list.append(...words.map(term));
+ return [term(t),list,(counts.get(t)||0)+'편']});
+ header=['대표어','동의어 · 줄임말','통합 편수'];
+ caption='대표어 '+entries.length+'개 · 동의어와 줄임말 '+entries.reduce((n,[,ws])=>n+ws.length,0)+'개';
+ el('more').hidden=true;
+ }else if(mode==='review'){
+ d.textContent='전체 표본의 미확정 후보입니다. 자동 병합하지 않았습니다. 편수는 선택한 표본에서 각 표기가 원문 태그로 나온 작품 수입니다.';
+ const count=t=>works(rows.filter(r=>r[2].includes(t)));
+ result=pending.filter(([a,b])=>a.includes(q)||b.includes(q)).map(([a,b,r])=>[chip(a),count(a),chip(b),count(b),r==='jamo'?'자모 차이':'기존 후보']);
+ header=['표기 A','편수','표기 B','편수','근거'];caption=result.length+'쌍';
+ }else{
+ if(q&&!/^\d+$/.test(q)){
+ d.append(node('strong',q===name?name:q+' → '+name));
+ const groups={'별칭':Object.keys(aliases).filter(a=>aliases[a]===name),'상위':[],'하위':[],'관련':[],'구분':[]};
+ for(let [a,r,b] of links)if(a===name||b===name)groups[r==='broader'?(a===name?'상위':'하위'):r==='related'?'관련':'구분'].push(a===name?b:a);
+ for(let [key,vals] of Object.entries(groups))if(vals.length){let div=node('div',key+'　');div.append(...vals.map(chip));d.append(div)}
+ }else d.textContent=mode==='change'?'표기가 바뀐 항목만 표시합니다.':'태그는 대표어와 별칭으로 정확히 검색합니다. 작품 번호를 누르면 전체 태그가 나옵니다.';
+ let matches=(mode==='change'?changed:rows).filter(([w,t])=>!q||w===q||targets.has(t)).sort((a,b)=>b[2].length-a[2].length);
+ header=['작품','원본 태그','대표 태그','등급'];caption=fmt(works(matches))+'편 · '+fmt(matches.length)+'건';
+ result=matches.slice(0,limit).map(([w,t,raw,l])=>[chip(w),raw.join(' · '),chip(t),grade[l]||'—']);
+ if(!matches.length)d.append(node('p','일치하는 항목이 없습니다. 다른 표본이나 하위 태그 포함을 확인해 보세요.'));
+ el('more').hidden=matches.length<=limit;
+ }
+ if(mode==='review')el('more').hidden=true;
+ el('total').textContent=caption;
+ let tr=node('tr','');tr.append(...header.map(h=>node('th',h)));el('head').replaceChildren(tr);
+ el('body').replaceChildren(...result.map(row=>{let tr=node('tr','');for(let x of row){let td=node('td','');td.append(x);tr.append(td)}return tr}))
+}
+el('form').onsubmit=e=>{e.preventDefault();go(el('q').value,mode)};
+el('q').onsearch=()=>go(el('q').value,mode);
+el('more').onclick=()=>{limit+=60;draw()};
+for(let m of ['browse','synonyms','change','review'])el(m).onclick=()=>go('',m);
+el('deep').onchange=draw;
+el('q').oninput=()=>{if(mode==='synonyms')draw()};
+el('ds').onchange=()=>mode==='synonyms'?draw():go(el('ds').value==='recent'?String(data.recent?.[0]?.[0]??''):'슬라임');
+el('examples').append(...['슬라임','여친','전여친','학교','임신','알바'].map(chip));
+const names=new Set([...Object.keys(aliases),...Object.values(aliases),...links.flatMap(([a,r,b])=>[a,b]),...Object.values(data).flat().map(r=>r[1])]);
+el('tags').append(...[...names].sort().map(t=>node('option',t)));const synTags=node('datalist','');synTags.id='synTags';
+synTags.append(...Object.entries(synonyms).flatMap(([t,words])=>[t,...words]).sort().map(t=>node('option',t)));
+document.body.append(synTags);
+if('/*START*/'==='synonyms')go('','synonyms');else go('슬라임');
+</script></html>
