@@ -1,0 +1,2 @@
+reference,trial,rounds,cases,candidates,previous_s,optimized_s,gain_pct,before_selected,after_selected,omitted,added,changed,matching_labels,category_f1,same_text,min_free_gib
+fresh2,fresh4b,1,12,832,40.04,47.24,17.98,199,200,0,1,0,831,0.9975,11,9.27

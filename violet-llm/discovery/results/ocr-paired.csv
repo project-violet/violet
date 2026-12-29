@@ -1,0 +1,2 @@
+reference,trial,rounds,cases,candidates,previous_s,optimized_s,gain_pct,before_selected,after_selected,omitted,added,changed,matching_labels,category_f1,same_text,min_free_gib
+current,cache4,2,12,832,35.62,41.28,15.89,285,284,1,0,0,831,0.9982,11,13.71
