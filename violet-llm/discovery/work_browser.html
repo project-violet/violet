@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
+<title>작품별 태그 · Violet</title>
+<style>
+:root{color-scheme:light;--ink:#201d30;--muted:#676576;--border:#e3e2eb;--violet:#5730b2;--lilac:#efeafb;--paper:#fff;--mint:#007462}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.55 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;letter-spacing:-.02em;color:var(--ink);background:#f7f7fb;word-break:keep-all}
+button,select,input{font:inherit;letter-spacing:inherit;color:inherit}
+button,select{cursor:pointer}
+button{border:0;background:transparent;padding:0}
+button:disabled{opacity:.4;cursor:default}
+a{color:var(--violet);text-decoration:none}a:hover,button.link:hover{text-decoration:underline}
+:where(button,a,input,select,summary):focus-visible{outline:3px solid #997bf3;outline-offset:2px}
+.wrap{max-width:1220px;margin:auto;padding:0 34px}
+header{background:var(--paper);border-bottom:1px solid var(--border)}
+nav,.line,.stats,.toolbar,.pages,.item,.hgroup,.brand,.links,.switches,.rowbuttons{display:flex;align-items:center}
+nav,.line,.pages,.toolbar,.hgroup{justify-content:space-between;gap:16px}
+nav{height:65px}
+.brand{font-size:21px;font-weight:780;gap:9px;letter-spacing:-.055em}
+.brand small{font-size:13px;font-weight:550;letter-spacing:-.01em;color:var(--muted);padding-left:11px;border-left:1px solid var(--border);margin-left:3px}
+.links{gap:20px;font-size:14px}
+h1,h2,p{margin:0}h1{font-size:clamp(27px,3.2vw,37px);font-weight:740;letter-spacing:-.055em;line-height:1.27}
+h2{font-size:17px;letter-spacing:-.035em}
+.hgroup{margin:35px 0 24px}
+p,.sub,.count,.note{color:var(--muted)}
+p{margin-top:9px;font-size:14px}
+.sub{font-size:13px;letter-spacing:-.005em}
+.kicker{font-size:12px;letter-spacing:.1em;color:var(--violet);font-weight:700;margin-bottom:10px}
+.stats{gap:14px;align-items:stretch;margin-bottom:26px}
+.metric,aside,.box{background:var(--paper);border:1px solid var(--border);border-radius:15px}
+.metric{padding:16px 20px;flex:1;min-width:0}
+.metric:first-child{color:var(--violet);background:#f0ebff;border-color:#ded4fb}
+.metric:first-child .sub{color:var(--violet)}
+.metric strong{display:block;font:650 28px/1.2 -apple-system,BlinkMacSystemFont,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.04em;margin:7px 0 2px}
+.metric strong span{font-size:14px;font-weight:500;padding-left:5px}
+.actions{display:flex;gap:9px;align-items:center}
+.btn,select,.search{border-radius:9px;border:1px solid #dcdbe6;background:var(--paper);font-size:14px}
+.btn,select{padding:9px 13px}
+.btn:hover:enabled,select:hover{border-color:#9681d6}
+.btn.primary{background:var(--violet);border-color:var(--violet);color:#fff;display:flex;gap:8px;align-items:center;font-weight:600;white-space:nowrap}
+.btn.primary:hover{background:#402182}
+main{display:grid;grid-template-columns:minmax(0,1fr) 258px;gap:18px;align-items:start}
+.box{overflow:hidden}
+aside{padding:20px}
+.search{display:flex;align-items:center;padding:10px 12px;gap:8px;flex:1;min-width:0}
+.search svg{flex:none;color:var(--muted)}
+input{border:0;outline:0!important;width:100%;min-width:0;background:transparent}
+.search:focus-within{border-color:#7049d6;box-shadow:0 0 0 3px #f4efff}
+.toolbar{padding:20px 20px 13px;gap:9px}
+.switches{padding:0 20px 12px;gap:7px;flex-wrap:wrap}
+.switches button,.chip{border-radius:7px;padding:4px 9px;font-size:13px;background:#f1f1f6;color:#555163;white-space:normal}
+.switches button:hover,.chip:hover,.link:hover{color:var(--violet);background-color:#eee8fa}
+.switches button[aria-pressed=true],.chip.on{background:var(--violet);color:#fff}
+.switches .plain{background:transparent;color:var(--violet)}
+.chip{color:var(--violet);background:#f0edfc;line-height:1.5}
+.chip.recurring{color:var(--mint);background:#e5f5ef}
+.chip.recurring.on{background:var(--mint);color:white}
+.toolbar2{padding:6px 20px 14px;color:var(--muted);font-size:13px;flex-wrap:wrap}
+.toolbar2 select{padding:4px 7px;font-size:13px}
+.toolbar2 .actions{gap:14px}
+#found{font-variant-numeric:tabular-nums;color:var(--ink);font-weight:650}
+article{border-top:1px solid var(--border)}
+article.open{background:#fbfaff}
+.item{padding:16px 20px;gap:14px}
+.identity{text-align:left;min-width:97px}
+.identity b{font-size:15px;font-variant-numeric:tabular-nums;letter-spacing:.005em;display:block}
+.identity small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.identity:hover b{color:var(--violet)}
+.chips{display:flex;gap:6px;flex:1;flex-wrap:wrap;align-items:center;min-width:0}
+.disclose{padding:8px 3px;display:flex;gap:4px;align-items:center;color:#656173;white-space:nowrap;font-size:13px}
+.disclose svg{transition:transform .15s}
+.disclose[aria-expanded=true] svg{transform:rotate(180deg)}
+.detail{margin:0 20px 17px;padding:4px 16px;background:#fff;border-radius:10px;border:1px solid #e9e4f5}
+.proof{display:grid;grid-template-columns:130px minmax(0,1fr);gap:15px;padding:14px 0;font-size:14px}
+.proof+.proof{border-top:1px solid #eeeef3}
+.proof b{font-size:15px;display:block}
+.proof .sub{font-size:12px;margin-top:2px}
+.quote{display:flex;gap:12px;align-items:baseline;overflow-wrap:anywhere;word-break:normal}
+.quote+.quote{margin-top:9px}
+.quote small{color:var(--violet);font-size:12px;white-space:nowrap;flex:0 0 43px;text-align:right;font-variant-numeric:tabular-nums}
+mark{color:#391a8d;background:#ebe2ff;padding:1px 0;font-weight:700}
+.aside-title{display:flex;align-items:baseline;justify-content:space-between;gap:6px;margin-bottom:14px}
+.rank{display:flex;align-items:center;justify-content:space-between;padding:7px 0;width:100%;position:relative;gap:8px}
+.rank span{color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums}
+.rank:hover{color:var(--violet)}
+.meter{height:4px;background:#f2effa;border-radius:4px;margin-bottom:4px;overflow:hidden}
+.meter div{background:#9b82df;height:100%;border-radius:4px}
+aside section+section{border-top:1px solid var(--border);margin-top:24px;padding-top:20px}
+.note{font-size:13px;line-height:1.7}
+.note p{font-size:13px}
+.legend{display:inline-block;border-radius:10px;width:8px;height:8px;background:var(--mint);margin-right:4px}
+.legend.once{background:var(--violet)}
+.changes{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;margin:-9px 0 24px;font-size:14px;color:var(--muted)}
+.changes strong{color:var(--ink);font-variant-numeric:tabular-nums}
+.changes a:first-of-type{margin-left:auto}
+.prev-note{font-size:13px;color:var(--muted);padding:12px 0;border-bottom:1px solid var(--border)}
+.chip.added::before{content:"+";font-weight:650;margin-right:3px}
+.chip.pending{outline:1px dashed #9c6431;outline-offset:-1px}
+.chip.pending::after{content:" ?";font-weight:750}
+.chip.recovered::after{content:" ↺";font-weight:700}
+.detail summary{cursor:pointer;color:var(--muted);font-size:13px;padding:12px 0}
+.note a{display:inline-block;margin:6px 10px 0 0}
+@media(max-width:630px){.changes a:first-of-type{margin-left:0}.toolbar2 .actions{flex-wrap:wrap;gap:8px}}
+.pages{padding:16px 20px;border-top:1px solid var(--border)}
+.pages .btn{font-size:13px;padding:6px 13px}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+footer{font-size:13px;line-height:1.75;color:var(--muted);margin:28px 0 60px}
+@media(max-width:900px){main{display:flex;flex-direction:column}.box,aside{width:100%}aside{display:grid;grid-template-columns:1fr 1fr;gap:20px}aside section+section{border:0;margin:0;padding:0}.metric{padding:13px}.wrap{padding:0 18px}}
+@media(max-width:630px){.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}.wrap{padding:0 12px}.hgroup{margin:20px 0 16px;align-items:start}.kicker,.brand small,.links a:last-child{display:none}.metric strong{font-size:23px}.metric .sub{font-size:12px}.btn.primary{font-size:13px;padding:8px}.btn.primary svg{display:none}.toolbar{flex-wrap:wrap;padding:14px 12px}.toolbar .search{flex-basis:100%}.toolbar select{flex:1}.switches,.toolbar2{padding-left:12px;padding-right:12px}.toolbar2{gap:6px}.item{padding:13px 12px;display:grid;grid-template-columns:1fr auto;gap:8px}.chips{grid-row:2;grid-column:span 2}.identity b,.identity small{display:inline-block;margin-right:10px}.disclose{padding:4px}.detail{margin:0 10px 13px;padding:0 10px}.proof{display:block}.quote{margin-top:7px}.quote small{text-align:left;flex-basis:33px}aside{display:block}aside section+section{border-top:1px solid var(--border);margin-top:24px;padding-top:20px}.pages{padding:12px}}
+</style>
+</head>
+<body>
+<header><nav class="wrap">
+<div class="brand"><svg width="27" height="29" viewBox="0 0 28 28" aria-hidden="true"><path fill="#6235c5" d="M1 3h7l7 16-3 7z"/><path fill="#aa89ef" d="M11 10l3-7h7L15 18z"/><circle fill="#5730b2" cx="24.5" cy="6" r="3"/></svg>Violet<small>OCR 태그 검토</small></div>
+<div class="links"><a href="../100k-turbo/index.html">발굴한 표현 ↗</a><a href="assignments.csv" download>태그 전체 CSV</a></div>
+</nav></header>
+<div class="wrap">
+<div class="hgroup"><div><div class="kicker">VIOLET　 /　 OCR</div><h1>작품별 태그</h1>
+<p id="intro">태그를 눌러 작품을 좁히고, 근거를 열어 실제 대사를 확인하세요.</p></div>
+<button class="btn primary" id="download"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M10 2v11m-5-5 5 5 5-5M3 15v3h14v-3"/></svg>결과 CSV</button></div>
+<section class="stats" id="stats" aria-label="전체 통계"></section>
+<main>
+<div class="box" id="panel">
+<div class="toolbar">
+<label class="search"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></svg>
+<input type="search" id="query" placeholder="작품 번호, 태그 검색" aria-label="작품 번호 또는 태그"></label>
+<select id="cat" aria-label="범주"><option value="">전체 범주</option></select>
+<button class="btn" id="reset">초기화</button></div>
+<div class="switches" id="mode"><button data-mode="all" aria-pressed="true">태그 있음</button><button data-mode="repeat">여러 쪽에 등장</button><button data-mode="split">범주 검토 필요</button><button data-mode="forms">표기 정리·검토</button><button data-mode="none">미부여</button></div>
+<div class="switches" id="filters"></div>
+<div class="line toolbar2"><span id="found" role="status"></span><div class="actions">
+<span><i class="legend"></i>두 쪽 이상</span><span><i class="legend once"></i>한 쪽</span>
+<select id="order" aria-label="정렬"><option value="original">검토 순</option><option value="many">태그 많은 순</option><option value="id">작품 번호순</option></select></div></div>
+<div id="items"></div>
+<div class="pages"><button class="btn" id="prev">이전</button><span class="sub" id="page"></span><button class="btn" id="next">다음</button></div>
+</div>
+<aside><section><div class="aside-title"><h2>자주 나온 검색어</h2><span class="sub">검색 결과 기준</span></div><div id="top"></div></section>
+<section class="note"><h2>검토할 때</h2>
+<p id="reviewNote"></p>
+<p>한 작품에 여러 태그를 고를 수 있습니다. 태그를 여러 개 누르면 모두 포함하는 작품을 찾습니다.</p>
+<p>검색은 대사 속 표현과 사전에서 찾은 짧은 표기 모두에 적용됩니다. 태그를 누르면 같은 검색어로 묶인 작품이 표시됩니다.</p>
+<p>초록색은 두 쪽 이상, 보라색은 한 쪽에서 해당 표현을 발견했다는 뜻입니다. 색은 정확도와 무관합니다.</p>
+<p>두 번의 사전 분류에서 범주가 달랐던 표현은 문맥으로 하나를 골랐습니다. 범주 검토 탭에서 확인할 수 있습니다.</p>
+<p>OCR에는 오독과 띄어쓰기 손실이 있습니다. 쪽 번호는 1부터 세며 근거를 펼치면 성인용 대사가 표시될 수 있습니다.</p></section></aside>
+</main>
+<footer id="foot"></footer>
+</div>
+<script id="data" type="application/json">%%DATA%%</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const {rows,summary:s,categories}=JSON.parse($('data').textContent);
+const fmt=x=>x.toLocaleString('ko-KR');
+$('reviewNote').textContent='자동 판정 '+fmt(s.model_assignments)+'건에 '+(s.uncapped?'이전과 근거가 일치하는 표본 점검 결과를 적용해 ':'표본 점검을 거쳐 ')+fmt(s.held_after_check)+'건을 보류하고 '+fmt(s.categories_changed)+'건의 범주를 수정했습니다.';
+if(!s.merged&&s.held_after_check+s.categories_changed>0){
+  const a=document.createElement('a'); a.href='review-changes.csv'; a.textContent='수정 내역 CSV'; a.download='review-changes.csv';
+  $('reviewNote').append(' ',a);
+}
+function node(type, cls, text){
+  const n=document.createElement(type);
+  if(cls)n.className=cls;
+  if(text!==undefined)n.textContent=text;
+  return n;
+}
+function btn(text, cls, act){
+  const b=node('button',cls,text); b.onclick=act; return b;
+}
+for(const [label,value,unit] of [['태그를 붙인 작품',s.assigned,'편'],['부여한 태그',s.assignments,'건'],['서로 다른 표현',s.unique_tags,'개'],['작품당 평균',s.mean,'개']]){
+  const card=node('div','metric'), big=node('strong','',fmt(value));
+  big.append(node('span','',unit)); card.append(node('div','sub',label),big); $('stats').append(card);
+}
+for(const name of categories)$('cat').add(new Option(name,name));
+$('foot').textContent='상위 '+fmt(s.dictionary.ranked)+'개 표현에서 2차까지 선정된 '+fmt(s.dictionary.shortlist)+'개를 사용했습니다. 검토한 '+fmt(s.examined)+'편 중 '+fmt(s.withheld)+'편은 태그를 보류했습니다. '+
+  (s.uncapped?'후보가 많은 작품은 여러 묶음으로 나누어 판정한 뒤 결과를 합쳤습니다. ':'작품마다 근거가 강한 후보 최대 16개를 제시하고 모델이 8개 이하를 골랐습니다. ')+'모든 근거를 사람이 검수한 결과는 아닙니다.';
+if(s.merged){
+  document.title='작품별 태그 · 재검증 · Violet';
+  document.querySelector('h1').textContent='작품별 태그 재검증';
+  $('intro').textContent='기존 '+fmt(s.preserved)+'건을 모두 보존하고 재검증을 통과한 신규 태그 '+fmt(s.comparison.added)+'건을 추가했습니다.';
+  $('reviewNote').textContent='＋ 신규 태그　↺ 복구된 태그　? 기존 태그 중 검토가 필요한 항목입니다. 근거를 열면 앞뒤 대사와 새로 보류한 후보를 볼 수 있습니다.';
+  const bar=node('div','changes');
+  bar.append(node('strong','','재검증 '+fmt(s.reviewed)+'건'),node('span','','기존 복구 '+fmt(s.recovered)+'건 · 기존 검토 필요 '+fmt(s.pending)+'건 · 신규 보류 '+fmt(s.new_held)+'건'));
+  for(const [href,label] of [['recovery-detail.csv','17편 검토 CSV'],['recheck.csv','재검증 CSV']]){
+    const a=node('a','',label);a.href=href;a.download=href;bar.append(a);
+  }
+  $('stats').after(bar);
+  for(const [href,label] of [['supported-by-work.json','검토 필요 제외 JSON'],['by-work.json','기존 보존 JSON'],['changes.csv','작품별 변경 CSV']]){
+    const a=node('a','',label);a.href=href;a.download=href;$('reviewNote').append(a);
+  }
+  const last=$('mode').querySelector('[data-mode="none"]');
+  if(!s.withheld)last.hidden=true;
+  for(const [name,label] of [['recovery','미부여였던 '+s.recovery.works+'편'],['restored','복구된 태그 있음'],['pending','기존 검토 필요'],['held','신규 보류 있음']]){
+    const b=node('button','',label);b.dataset.mode=name;$('mode').insertBefore(b,last);
+  }
+  $('order').add(new Option('증가 폭 큰 순','increase'));
+  $('foot').textContent='같은 '+fmt(s.examined)+'편의 태그를 합쳐 '+fmt(s.candidates)+'건을 비교했습니다. 표현과 범주가 일치한 '+fmt(s.by_source.agreed.total)+'건은 유지했습니다. 이전 판정을 숨기고 같은 모델이 다른 항목을 다시 평가했습니다. OCR의 오독과 모델의 오판이 남아 있을 수 있습니다.';
+}else if(s.uncapped){
+  document.title='작품별 태그 · 전체 후보 · Violet';
+  $('intro').textContent='이전 '+fmt(s.examined)+'편에서 찾은 후보 '+fmt(s.candidates)+'건을 개수 제한 없이 다시 판정했습니다. + 표시는 이번에 추가된 태그입니다.';
+  const bar=node('div','changes');
+  bar.append(node('strong','','이전 '+fmt(s.previous.assignments)+'건 → 이번 '+fmt(s.assignments)+'건'),
+    node('span','','추가 '+fmt(s.comparison.added)+'건 · 제외 '+fmt(s.comparison.removed)+'건'),
+    node('span','','태그 9개 이상 '+fmt(s.over_eight)+'편'));
+  for(const [href,label] of [['changes.csv','변경 내역 CSV'],['candidates.csv','후보별 판정 CSV']]){
+    const a=node('a','',label);a.href=href;a.download=href;bar.append(a);
+  }
+  $('stats').after(bar);
+  for(const [name,label] of [['over','태그 9개 이상'],['tail','17순위 이후 채택']]){
+    const b=node('button','',label);b.dataset.mode=name;$('mode').append(b);
+  }
+  $('order').add(new Option('증가 폭 큰 순','increase'));
+}
+let page=0, mode='all', current=[];
+const filters=new Set(), pageSize=18;
+function pick(t){
+  if(filters.has(t))filters.delete(t); else filters.add(t);
+  mode='all'; refresh(); showTop();
+}
+function showTop(){if($('panel').getBoundingClientRect().top<0)$('panel').scrollIntoView();}
+function proof(c,held=false){
+  const section=node('div','proof'), title=node('div'), quotes=node('div');
+  title.append(node('b','',c.term),node('div','sub',c.category));
+  if(!held)title.append(node('div','sub',fmt(c.pages)+'쪽에서 발견'));
+  if(s.merged){
+    title.append(node('div','sub',held?'신규 보류 · '+c.reason:c.decision+(c.pending?' · 모델 '+c.reason:'')));
+    if(c.context_note)quotes.append(node('div','prev-note',c.context_note));
+    if(!held&&c.old&&c.old!==c.category)title.append(node('div','sub','기존 범주 · '+c.old));
+  }else if(s.uncapped)title.append(node('div','sub','후보 '+c.candidate_rank+'위 · '+(c.added?'신규':'유지')));
+  if(!held&&c.status!=='원문')title.append(node('div','sub',c.lookup!==c.term?'검색어 · '+c.lookup:'표기 검토 필요'));
+  if(!held&&c.categories.length>1)title.append(node('div','sub','범주 검토 · '+c.categories.join(' / ')));
+  for(const e of c.evidence){
+    const line=node('div','quote'), words=node('span');
+    if(e.before)words.append(node('span','sub',e.before+' / '));
+    e.quote.split(c.term).forEach((v,i)=>{ if(i)words.append(node('mark','',c.term)); words.append(v); });
+    if(e.after)words.append(node('span','sub',' / '+e.after));
+    const pos=node('small','',e.page+'쪽');
+    pos.title='복원 대사 '+e.line+'번 · OCR 신뢰도 '+Math.round(e.confidence*100)+'%';
+    line.append(pos,words); quotes.append(line);
+  }
+  section.append(title,quotes); return section;
+}
+function article(row){
+  const a=node('article'), item=node('div','item'), chips=node('div','chips'), details=node('div','detail');
+  details.hidden=true;
+  const toggle=()=>{
+    details.hidden=!details.hidden;
+    if(!details.hidden&&!details.childNodes.length){
+      if(s.merged){
+        details.append(node('div','prev-note','기존 '+row.previous.length+'개 → 제한 해제 '+row.full_count+'개 → 병합 '+row.tags.length+'개 · 재검증 '+row.rechecked+'건'));
+        if(row.held.length){
+          const block=node('details');
+          block.append(node('summary','','신규 보류 '+row.held.length+'건 보기'));
+          for(const c of row.held)block.append(proof(c,true));
+          details.append(block);
+        }
+      }else if(s.uncapped)details.append(node('div','prev-note','후보 '+row.proposed+'개 검토 · 이전 '+row.previous.length+'개 → 현재 '+row.tags.length+'개'+(row.removed.length?'　제외된 태그　'+row.removed.join(' · '):'')));
+      for(const c of row.tags)details.append(proof(c));
+    }
+    a.classList.toggle('open',!details.hidden);
+    for(const b of [id,open])b.setAttribute('aria-expanded',String(!details.hidden));
+  };
+  const id=row.tags.length?btn('','identity',toggle):node('div','identity');
+  id.append(node('b','','#'+row.work_id),node('small','',fmt(row.pages)+'쪽 · '+(s.uncapped?row.previous.length+' → ':'')+row.tags.length+'개'));
+  for(const c of row.tags){
+    const chip=btn(c.term,'chip'+(c.pages>1?' recurring':'')+(filters.has(c.lookup)?' on':''),()=>pick(c.lookup));
+    if(c.added)chip.classList.add('added');
+    if(c.pending)chip.classList.add('pending');
+    if(c.decision==='기존 복구')chip.classList.add('recovered');
+    chip.title=(s.merged?c.decision+' · ':c.added?'신규 · ':'')+(c.lookup!==c.term?'검색어 '+c.lookup+' · ':'')+c.category+' · '+c.pages+'쪽에서 발견'; chips.append(chip);
+  }
+  item.append(id,chips);
+  const open=btn('근거','disclose',toggle);
+  if(row.tags.length){
+    open.insertAdjacentHTML('beforeend','<svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.4"><path d="m3 6 5 5 5-5"/></svg>');
+    details.id='work-'+row.work_id;
+    for(const b of [id,open]){b.setAttribute('aria-controls',details.id);b.setAttribute('aria-expanded','false');}
+    item.append(open);
+  }else chips.append(node('span','sub',(row.matched?'근거 부족으로 보류':'사전에 일치하는 표현 없음')+(row.removed?.length?' · 이전 태그 '+row.removed.join(' · '):'')));
+  a.append(item,details);return a;
+}
+function draw(){
+  const last=Math.max(1,Math.ceil(current.length/pageSize)); page=Math.max(0,Math.min(page,last-1));
+  $('items').replaceChildren(...current.slice(page*pageSize,(page+1)*pageSize).map(article));
+  if(!current.length)$('items').append(node('div','empty','조건에 맞는 작품이 없습니다.'));
+  $('page').textContent=(page+1)+' / '+last;
+  $('prev').disabled=!page;
+  $('next').disabled=page+1>=last;
+}
+function refresh(){
+  page=0;
+  const query=$('query').value.trim().replace(/^#/,'').split(/\s+/).filter(Boolean);
+  const cat=$('cat').value;
+  for(const b of $('mode').children)b.setAttribute('aria-pressed',String(b.dataset.mode===mode));
+  $('filters').replaceChildren(...Array.from(filters,t=>btn(t+'  ×','chip on',()=>pick(t))));
+  $('filters').style.display=filters.size?'flex':'none';
+  current=rows.filter(r=>{
+    if(mode==='none' ? r.tags.length>0 : !r.tags.length)return false;
+    if(mode==='recovery'&&!r.was_empty)return false;
+    if(mode==='pending'&&!r.tags.some(c=>c.pending&&(!cat||c.category===cat)))return false;
+    if(mode==='restored'&&!r.tags.some(c=>c.decision==='기존 복구'&&(!cat||c.category===cat)))return false;
+    if(mode==='held'&&!r.held.some(c=>!cat||c.category===cat))return false;
+    if(mode==='over'&&r.tags.length<=8)return false;
+    if(mode==='tail'&&!r.tags.some(c=>c.candidate_rank>r.previous_proposed&&(!cat||c.category===cat)))return false;
+    if(mode!=='none'&&mode!=='held'&&!r.tags.some(c=>(!cat||c.category===cat)&&(mode!=='repeat'||c.pages>=2)&&(mode!=='split'||c.categories.length>1)&&(mode!=='forms'||c.status!=='원문')))return false;
+    for(const t of filters)if(!r.tags.some(c=>c.lookup===t))return false;
+    return query.every(q=>String(r.work_id).includes(q)||r.tags.some(c=>c.term.includes(q)||c.lookup.includes(q))||(mode==='held'&&r.held.some(c=>c.term.includes(q))));
+  });
+  if($('order').value==='many')current.sort((a,b)=>b.tags.length-a.tags.length);
+  if($('order').value==='increase')current.sort((a,b)=>(b.tags.length-b.previous.length)-(a.tags.length-a.previous.length));
+  if($('order').value==='id')current.sort((a,b)=>a.work_id-b.work_id);
+  $('found').textContent=fmt(current.length)+'편';
+  $('download').disabled=!current.length;
+  const counts=new Map();
+  for(const row of current){
+    const keys=new Set(row.tags.filter(c=>!cat||c.category===cat).map(c=>c.lookup));
+    for(const t of keys)if(!filters.has(t))counts.set(t,(counts.get(t)||0)+1);
+  }
+  const top=[...counts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'ko')).slice(0,10);
+  $('top').replaceChildren();
+  for(const [t,num] of top){
+    const b=btn(t,'rank',()=>pick(t)); b.append(node('span','',fmt(num)+'편'));
+    const m=node('div','meter'),bar=node('div');bar.style.width=(100*num/top[0][1])+'%'; m.append(bar);$('top').append(b,m);
+  }
+  if(!top.length)$('top').append(node('div','sub','표시할 태그가 없습니다.'));
+  draw();
+}
+$('prev').onclick=()=>{page--;draw();showTop();};
+$('next').onclick=()=>{page++;draw();showTop();};
+$('query').oninput=$('cat').onchange=$('order').onchange=refresh;
+for(const b of $('mode').children)b.onclick=()=>{
+  mode=b.dataset.mode;
+  $('cat').disabled=mode==='none';
+  if(mode==='none'){filters.clear();$('cat').value='';$('query').value='';}
+  refresh();
+};
+$('reset').onclick=()=>{filters.clear();mode='all';$('cat').disabled=false;$('query').value=$('cat').value='';$('order').value='original';refresh();};
+$('download').onclick=()=>{
+  const data=['work_id,tags,search_tags'+(s.merged?',pending,supported':''),
+    ...current.map(r=>[r.work_id,r.tags.map(c=>c.term).join(' | '),[...new Set(r.tags.map(c=>c.lookup))].join(' | '),
+      ...(s.merged?[r.tags.filter(c=>c.pending).map(c=>c.term).join(' | '),r.tags.filter(c=>!c.pending).map(c=>c.term).join(' | ')]:[])].join(','))];
+  const a=node('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+data.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+  a.download='violet-'+current.length+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+};
+refresh();
+</script>
+</body>
+</html>
