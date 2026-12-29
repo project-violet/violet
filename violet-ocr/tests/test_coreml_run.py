@@ -1,16 +1,33 @@
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from coreml.run import Engine, choose_det_shape, choose_width, decode_ctc, tile_spans
+from coreml.run import Engine, choose_det_shape, choose_width, decode_ctc, tile_spans, work_images
 
 
 class CoreMlRunTests(unittest.TestCase):
+    def test_work_images_sorts_pages_and_ignores_partial_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ("2.png", "0001.avif", "0003.avif.part"):
+                (folder / name).touch()
+            self.assertEqual([n for n, _ in work_images(folder)], [1, 2])
+
+    def test_work_images_rejects_missing_and_duplicate_pages(self):
+        for names in [(), ("2.jpg",), ("0.jpg",), ("1.jpg", "3.jpg"), ("1.jpg", "0001.avif")]:
+            with self.subTest(names=names), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp)
+                for name in names:
+                    (folder / name).touch()
+                with self.assertRaises(ValueError):
+                    work_images(folder)
+
     def test_detection_shape_follows_page_orientation(self):
-        self.assertEqual(choose_det_shape(2880, 2030), (1600, 1120))
-        self.assertEqual(choose_det_shape(2030, 2880), (1120, 1600))
-        self.assertEqual(choose_det_shape(1000, 1000), (1600, 1600))
+        self.assertEqual(choose_det_shape(2880, 2030), (2560, 1792))
+        self.assertEqual(choose_det_shape(2030, 2880), (1792, 2560))
+        self.assertEqual(choose_det_shape(1000, 1000), (2560, 2560))
 
     def test_width_uses_next_bucket_and_caps_at_largest(self):
         self.assertEqual(choose_width(160, [160, 320]), 160)

@@ -15,7 +15,7 @@ import ocr_common
 
 DEFAULT_MODELS = ROOT / ".runtime" / "coreml"
 REC_ONNX = "korean_PP-OCRv5_rec_mobile.onnx"
-DET_SHAPES = [(1600, 1120), (1120, 1600), (1600, 1600)]
+DET_SHAPES = [(2560, 1792), (1792, 2560), (2560, 2560)]
 # Read doubtful lines again with a slightly different crop and keep the most
 # confident text. Padding is (horizontal, vertical), relative to the line height.
 RETRY_BELOW = 0.9
@@ -201,6 +201,17 @@ def recognize_page(page: int, path: str, threshold: float) -> dict:
             "dialogues": ocr_common.group_into_dialogues(texts, width, height)}
 
 
+def work_images(folder: Path) -> list[tuple[int, str]]:
+    """Require the one-based numbering used by fast-dl before scheduling OCR."""
+    images = ocr_common.get_sorted_images(str(folder)) if folder.is_dir() else []
+    if not images:
+        raise ValueError(f"no images in {folder}")
+    for expected, (page, _) in enumerate(images, start=1):
+        if page != expected:
+            raise ValueError(f"expected page {expected}, found {page} in {folder}")
+    return images
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ids", nargs="+", help="Work IDs already downloaded to --images")
@@ -231,12 +242,10 @@ def main() -> int:
         if (args.output / f"{work_id}.json").exists() and not args.force:
             print(f"skip {work_id}")
             continue
-        folder = args.images / work_id
-        images = ocr_common.get_sorted_images(str(folder)) if folder.is_dir() else []
-        if images:
-            works.append((work_id, images))
-        else:
-            print(f"FAILED {work_id}: no images in {folder}", file=sys.stderr)
+        try:
+            works.append((work_id, work_images(args.images / work_id)))
+        except (OSError, ValueError) as error:
+            print(f"FAILED {work_id}: {error}", file=sys.stderr)
             failed += 1
     if not works:
         return 1 if failed else 0
