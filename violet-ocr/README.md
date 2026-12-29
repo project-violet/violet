@@ -16,6 +16,7 @@
 - `trace_writer.py`: Chrome trace JSONL 파일을 기록합니다.
 - `fix_ocr_with_vllm.py`: `raw/` JSON의 `pages[*].dialogues[*].text`를 로컬 vLLM EXAONE 서버로 교정해 `raw-fixed/`에 저장합니다.
 - `vllm-exaone/`: `fix_ocr_with_vllm.py`에서 사용할 EXAONE 3.5 AWQ vLLM 서버 실행/상태 확인 스크립트입니다.
+- `coreml/`: Apple Silicon 맥에서 Core ML로 OCR을 실행하는 스크립트입니다. 사용법은 [coreml/README.md](coreml/README.md)에 있습니다.
 - `works/target_ids.json`: 기본 대상 ID 목록입니다.
 
 ## 대상 ID 갱신

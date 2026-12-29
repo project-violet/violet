@@ -1,0 +1,11 @@
+coremltools==9.0
+numpy==2.4.6
+onnx==1.24.0
+onnx2torch==1.5.15
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95
+pillow==13.0.0
+rapidocr==3.10.1
+# coremltools 9.0 supports torch up to 2.7
+torch==2.7.0
+torchvision==0.22.0

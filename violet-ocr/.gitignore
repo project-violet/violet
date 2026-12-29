@@ -5,3 +5,4 @@ tmp/
 traces/
 .runtime/
 works/failed_ids.jsonl
+raw-coreml/
