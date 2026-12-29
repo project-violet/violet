@@ -1,0 +1,213 @@
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.cpp b/ggml/src/ggml-metal/ggml-metal-device.cpp
+index 0b717bf..12b763e 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-device.cpp
+@@ -1904,7 +1904,10 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_top_k_radix(ggml
+     char base[256];
+     char name[256];
+ 
+-    snprintf(base, 256, "kernel_top_k_%s_%s", ggml_type_name(op->src[0]->type), ggml_type_name(op->type));
++    const ggml_tensor * x = op->src[0];
++    const bool top10 = x->type == GGML_TYPE_F32 && x->ne[0] == 248320 &&
++                       ggml_nrows(x) == 1 && op->ne[0] == 10 && ggml_metal_use_m4_max_tuning(lib);
++    snprintf(base, 256, "kernel_top_k_%s_%s%s", ggml_type_name(x->type), ggml_type_name(op->type), top10 ? "_simd10" : "");
+     snprintf(name, 256, "%s", base);
+ 
+     ggml_metal_pipeline_with_params res = ggml_metal_library_get_pipeline(lib, name);
+@@ -1912,6 +1915,9 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_top_k_radix(ggml
+         res = ggml_metal_library_compile_pipeline(lib, base, name, nullptr);
+     }
+ 
++    // Either ten keys per SIMD group or the radix histogram.
++    res.smem = (top10 ? 32*10 : 256)*sizeof(uint32_t);
++
+     return res;
+ }
+ 
+diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+index b2a4f03..99a2ccc 100644
+--- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+@@ -6282,7 +6282,7 @@ static void ggml_metal_op_top_k_radix(ggml_metal_op_t ctx, int idx) {
+ 
+     auto pipeline = ggml_metal_library_get_pipeline_top_k_radix(lib, op);
+ 
+-    // one workgroup per row; radix-select the k-th largest value
++    // One workgroup per row, up to 32 SIMD groups.
+     const int nth = std::min(1024, ggml_metal_pipeline_max_theads_per_threadgroup(pipeline));
+ 
+     ggml_metal_kargs_top_k args = {
+@@ -6296,8 +6296,8 @@ static void ggml_metal_op_top_k_radix(ggml_metal_op_t ctx, int idx) {
+         /*.top_k =*/ (int32_t) op->ne[0],
+     };
+ 
+-    // shared memory: 256-entry histogram + bucket/above scalars
+-    const size_t smem_histo  = GGML_PAD(256*sizeof(uint32_t), 16);
++    // Shared selection scratch and two scalars for compaction.
++    const size_t smem_histo  = GGML_PAD(pipeline.smem, 16);
+     const size_t smem_bucket = GGML_PAD(    sizeof(uint32_t), 16);
+     const size_t smem_above  = GGML_PAD(    sizeof(uint32_t), 16);
+ 
+diff --git a/ggml/src/ggml-metal/kernels/argsort.metal b/ggml/src/ggml-metal/kernels/argsort.metal
+index 6c6fcb5..fbd76e8 100644
+--- a/ggml/src/ggml-metal/kernels/argsort.metal
++++ b/ggml/src/ggml-metal/kernels/argsort.metal
+@@ -249,6 +249,69 @@ static inline uint ggml_top_k_f2ui(float x) {
+     return y;
+ }
+ 
++// Merge 32 descending lists into the ten largest keys in one SIMD group.
++// Advance exactly one winning lane per step, including ties.
++static inline uint top_k_pop(thread uint * keys, uint lane) {
++    const uint top = simd_max(keys[0]);
++    const uint winner = simd_min(keys[0] == top ? lane : 32u);
++    FOR_UNROLL (uint j = 0; j < 9; ++j) {
++        keys[j] = lane == winner ? keys[j + 1] : keys[j];
++    }
++    keys[9] = lane == winner ? 0u : keys[9];
++    return top;
++}
++
++// Keep ten keys per lane, then per SIMD group and finally per row. Discarding
++// smaller keys cannot change the tenth-largest key. Zero is a valid lower
++// bound for the unsigned keys, including negative infinity and signed zero.
++static inline uint top_k_threshold_10(device const float * row, uint n, uint tid, uint width,
++                                     threadgroup atomic_uint * tmp, threadgroup uint * kth) {
++    const uint lane = tid & 31;
++    const uint group = tid >> 5;
++    uint keys[10] = {};
++    for (uint i = tid; i < n; i += width) {
++        uint v = ggml_top_k_f2ui(row[i]);
++        FOR_UNROLL (uint j = 0; j < 10; ++j) {
++            const uint t = keys[j];
++            keys[j] = max(v, t);
++            v = min(v, t);
++        }
++    }
++    for (uint j = 0; j < 10; ++j) {
++        const uint v = top_k_pop(keys, lane);
++        if (lane == 0) {
++            atomic_store_explicit(&tmp[j*32 + group], v, memory_order_relaxed);
++        }
++    }
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    if (group == 0) {
++        FOR_UNROLL (uint j = 0; j < 10; ++j) {
++            keys[j] = lane < width/32 ? atomic_load_explicit(&tmp[j*32 + lane], memory_order_relaxed) : 0u;
++        }
++        uint v = 0;
++        for (uint j = 0; j < 10; ++j) {
++            v = top_k_pop(keys, lane);
++        }
++        if (lane == 0) {
++            *kth = v;
++        }
++    }
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    return *kth;
++}
++
++typedef void (top_k_t)(
++        constant   ggml_metal_kargs_top_k & args,
++        device   const char * src0,
++        device      int32_t * dst,
++        threadgroup atomic_uint * histo     [[threadgroup(0)]],
++        threadgroup        uint * sh_bucket [[threadgroup(1)]],
++        threadgroup        uint * sh_above  [[threadgroup(2)]],
++        uint3   tgpig[[threadgroup_position_in_grid]],
++        ushort3 tpitg[[thread_position_in_threadgroup]],
++        ushort3   ntg[[threads_per_threadgroup]]);
++
++template <bool use_simd>
+ kernel void kernel_top_k_f32_i32(
+         constant   ggml_metal_kargs_top_k & args,
+         device   const char * src0,
+@@ -276,7 +339,11 @@ kernel void kernel_top_k_f32_i32(
+     uint prefix  = 0;     // fixed high bits of the threshold key
+     uint desired = top_k; // count still needed from the candidate range
+ 
+-    for (int shift = 24; shift >= 0; shift -= 8) {
++    if (use_simd) {
++        prefix = top_k_threshold_10(src0_row, ncols, tid, ntg_x, histo, sh_bucket);
++    }
++    // Both variants use the original deterministic compaction, including tie ordering.
++    for (int shift = use_simd ? -1 : 24; shift >= 0; shift -= 8) {
+         for (uint i = tid; i < 256; i += ntg_x) {
+             atomic_store_explicit(&histo[i], 0u, memory_order_relaxed);
+         }
+@@ -428,6 +495,9 @@ kernel void kernel_top_k_f32_i32(
+     }
+ }
+ 
++template [[host_name("kernel_top_k_f32_i32")]]        kernel top_k_t kernel_top_k_f32_i32<false>;
++template [[host_name("kernel_top_k_f32_i32_simd10")]] kernel top_k_t kernel_top_k_f32_i32<true>;
++
+ // fused SOFT_MAX or sqrt(softplus) + top-k + GET_ROWS (+ optional norm/scale) for MoE routing.
+ // One SIMDgroup handles one token row; n_expert is limited to 1024 by the host.
+ kernel void kernel_topk_moe_f32(
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+index 3a653fe..9a3894b 100644
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -687,8 +687,7 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+         inp_kpool = build_inp_kpool(mctx_hyb);
+     }
+ 
+-    ggml_tensor * inp_pos     = build_inp_pos();
+-    ggml_tensor * inp_out_ids = build_inp_out_ids();
++    ggml_tensor * inp_pos = build_inp_pos();
+ 
+     ggml_tensor * h_norm = build_norm(h, layer.nextn.hnorm, nullptr, LLM_NORM_RMS, il);
+     h_norm = ggml_reshape_3d(ctx0, h_norm, n_embd, hc, n_tokens);
+@@ -707,6 +706,14 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+     hc_mix attn_mix = build_hc_mix(res_hc, layer.hc_attn_norm, layer.hc_attn_down, layer.hc_attn_up, layer.hc_attn_inject, layer.hc_attn_down_inject, il);
+     ggml_tensor * cur    = attn_mix.cur;
+     cur    = build_layer_attn(inp_hyb->get_attn(), mctx_hyb, inp_kpool, cur, inp_pos, il);
++
++    // During MTP catch-up the block only needs to update its attention caches.
++    // The K/V and indexer writes are already in the graph and there is no
++    // recurrent state after attention in this single-block draft.
++    if (n_outputs == 0 && cparams.embeddings_nextn_masked && !cparams.embeddings && !cparams.training) {
++        return;
++    }
++
+     res_hc = build_hc_combine(res_hc, cur, attn_mix.inject, il);
+ 
+     hc_mix ffn_mix = build_hc_mix(res_hc, layer.hc_ffn_norm, layer.hc_ffn_down, layer.hc_ffn_up, layer.hc_ffn_inject, layer.hc_ffn_down_inject, il);
+@@ -716,6 +723,7 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
+ 
+     // the next draft step reads this residual as its h
+     ggml_tensor * flat     = ggml_reshape_2d(ctx0, res_hc, n_embd*hc, n_tokens);
++    ggml_tensor * inp_out_ids = build_inp_out_ids();
+     ggml_tensor * flat_out = inp_out_ids ? ggml_get_rows(ctx0, flat, inp_out_ids) : flat;
+     res->t_h_nextn = cparams.embeddings_nextn_masked ? flat_out : flat;
+     cb(res->t_h_nextn, "h_nextn", il);
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 0be126f..477352a 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -5390,7 +5390,11 @@ private:
+ 
+             // verify and try to accept the draft
+             {
+-                common_sampler_ptr smpl_save(common_sampler_clone(slot.smpl.get()));
++                // the recurrent snapshots are only guaranteed for batches of up to n_rs_seq + 1 tokens, so a longer draft uses its checkpoint
++                const bool use_ckpt_tgt =
++                    ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_FULL ||
++                    (ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_RS && n_draft > llama_n_rs_seq(ctx_tgt));
++                common_sampler_ptr smpl_save(use_ckpt_tgt ? common_sampler_clone(slot.smpl.get()) : nullptr);
+ 
+                 GGML_ASSERT(spec_i_batch.size() == n_draft + 1);
+                 GGML_ASSERT(slot.spec_draft_q.empty() || (slot.spec_draft_q.size() == slot.spec_draft.size()));
+@@ -5417,11 +5421,6 @@ private:
+ 
+                 const uint32_t n_rollback = slot.spec_draft.size() + 1 - accepted.size();
+ 
+-                // the recurrent snapshots are only guaranteed for batches of up to n_rs_seq + 1 tokens, so a longer draft uses its checkpoint
+-                const bool use_ckpt_tgt =
+-                    ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_FULL ||
+-                    (ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_RS && n_draft > llama_n_rs_seq(ctx_tgt));
+-
+                 // check for partial draft acceptance
+                 if (n_rollback > 0) {
+                     if (use_ckpt_tgt) {

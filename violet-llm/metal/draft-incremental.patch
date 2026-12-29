@@ -1,0 +1,751 @@
+diff --git a/common/sampling.cpp b/common/sampling.cpp
+index 078bfd9..5bc191f 100644
+--- a/common/sampling.cpp
++++ b/common/sampling.cpp
+@@ -481,6 +481,14 @@ static bool grammar_should_apply(struct common_sampler * gsmpl) {
+     return true;
+ }
+ 
++llama_sampler * common_sampler_clone_grammar(common_sampler * gsmpl) {
++    if (!gsmpl || !grammar_should_apply(gsmpl) || gsmpl->params.grammar_lazy ||
++            std::strcmp(llama_sampler_name(gsmpl->grmr), "grammar") != 0) {
++        return nullptr;
++    }
++    return llama_sampler_clone(gsmpl->grmr);
++}
++
+ void common_sampler_accept(struct common_sampler * gsmpl, llama_token token, bool is_generated) {
+     if (!gsmpl) {
+         return;
+diff --git a/common/sampling.h b/common/sampling.h
+index f19bd27..7692bcb 100644
+--- a/common/sampling.h
++++ b/common/sampling.h
+@@ -43,6 +43,9 @@ struct common_sampler * common_sampler_init(
+ 
+ void common_sampler_free(struct common_sampler * gsmpl);
+ 
++// Copy only an active built-in grammar. The caller owns the returned sampler.
++llama_sampler * common_sampler_clone_grammar(common_sampler * gsmpl);
++
+ // if is_generated is true, the token is accepted by the sampling chain, the reasoning budget sampler, and the grammar sampler
+ void                    common_sampler_accept(struct common_sampler * gsmpl, llama_token token, bool is_generated);
+ void                    common_sampler_reset (struct common_sampler * gsmpl);
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index c91ab11..3a00707 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -4,6 +4,7 @@
+ #include "ggml.h"
+ #include "ggml-cpp.h"
+ #include "llama.h"
++#include "llama-cpp.h"
+ #include "../src/llama-ext.h"
+ #include "log.h"
+ #include "ngram-cache.h"
+@@ -1983,6 +1984,47 @@ public:
+     }
+ };
+ 
++// Preserve the drafter's order. Run the grammar on a scratch array so that
++// neither its logits nor the target sampler state can be modified.
++static llama_token spec_mtp_grammar_pick(
++        llama_sampler * grammar, const llama_token_data_array & candidates,
++        const llama_tokens * prompt, const llama_vocab * vocab) {
++    auto first_valid = [grammar](llama_token_data * data, size_t n) {
++        if (n > 0) {
++            llama_token_data_array a = { data, n, -1, false };
++            llama_sampler_apply(grammar, &a);
++            for (size_t i = 0; i < a.size; ++i) {
++                if (std::isfinite(a.data[i].logit)) {
++                    return a.data[i].id;
++                }
++            }
++        }
++        return llama_token(LLAMA_TOKEN_NULL);
++    };
++
++    llama_token_data top[10];
++    const size_t n = std::min<size_t>(candidates.size, 10);
++    std::copy_n(candidates.data, n, top);
++    llama_token id = first_valid(top, n);
++    if (id != LLAMA_TOKEN_NULL || !prompt) {
++        return id;
++    }
++
++    // Repeated keys and delimiters often occur earlier in this same request.
++    // The target still verifies every proposal, including this fallback.
++    const size_t count = std::min<size_t>(prompt->size(), 2048);
++    const int32_t n_vocab = llama_vocab_n_tokens(vocab);
++    std::vector<llama_token_data> recent;
++    recent.reserve(count);
++    for (size_t i = 0; i < count; ++i) {
++        const llama_token tok = (*prompt)[prompt->size() - i - 1];
++        if (tok >= 0 && tok < n_vocab && !llama_vocab_is_control(vocab, tok) && !llama_vocab_is_eog(vocab, tok)) {
++            recent.push_back({ tok, 0.0f, 0.0f });
++        }
++    }
++    return first_valid(recent.data(), recent.size());
++}
++
+ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+     common_params_speculative_draft params; // reuses the draft-model params slot (ctx_tgt/ctx_dft)
+ 
+@@ -2351,6 +2393,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+             }
+         }
+ 
++        llama_sampler_ptr grammar;
++        static const bool guide = std::getenv("VIOLET_DISABLE_DRAFT_GRAMMAR") == nullptr;
++        if (guide && n_seq == 1 && drafting[0] && !dparams[0].result_q && dparams[0].temp <= 0.0f) {
++            grammar.reset(common_sampler_clone_grammar(dparams[0].target_sampler));
++        }
++
+         int i = 0;
+ 
+         while (n_drafting > 0) {
+@@ -2400,7 +2448,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                 }
+ 
+                 // add drafted token for each sequence
+-                const llama_token id = dparams.at(seq_id).result_q ? id_sampled : cur_p->data[0].id;
++                llama_token id = dparams.at(seq_id).result_q ? id_sampled : cur_p->data[0].id;
+ 
+                 // only collect very high-confidence draft tokens
+                 if (cur_p->data[0].p < params.p_min) {
+@@ -2410,6 +2458,20 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                     continue;
+                 }
+ 
++                if (grammar) {
++                    const auto * vocab = llama_model_get_vocab(llama_get_model(ctx_dft));
++                    const llama_token alt = spec_mtp_grammar_pick(grammar.get(), *cur_p, dparams[0].prompt, vocab);
++                    if (alt == LLAMA_TOKEN_NULL) {
++                        // Keep the original proposal. Its continuation has no valid grammar state.
++                        grammar.reset();
++                    } else {
++                        id = alt;
++                        if (i + 1 < params.n_max) {
++                            llama_sampler_accept(grammar.get(), id);
++                        }
++                    }
++                }
++
+                 common_sampler_accept(smpl, id, true);
+ 
+                 auto & dp = dparams.at(seq_id);
+diff --git a/common/speculative.h b/common/speculative.h
+index 949114f..ed04241 100644
+--- a/common/speculative.h
++++ b/common/speculative.h
+@@ -79,6 +79,9 @@ struct common_speculative_draft_params {
+     // the target's temp and seed, read only when the drafter samples probabilistically
+     float    temp = 1.0f;
+     uint32_t seed = LLAMA_DEFAULT_SEED;
++
++    // Borrowed for this draft call only, so the drafter can clone the grammar.
++    struct common_sampler * target_sampler = nullptr;
+ };
+ 
+ common_speculative_draft_params & common_speculative_get_draft_params(common_speculative * spec, llama_seq_id seq_id);
+diff --git a/ggml/src/ggml-metal/ggml-metal-common.cpp b/ggml/src/ggml-metal/ggml-metal-common.cpp
+index 62194d3..6da54f3 100644
+--- a/ggml/src/ggml-metal/ggml-metal-common.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-common.cpp
+@@ -571,7 +571,7 @@ static std::vector<int> ggml_metal_graph_optimize_reorder(const std::vector<node
+     return res;
+ }
+ 
+-void ggml_graph_optimize(ggml_cgraph * gf, bool fuse_gdn) {
++void ggml_graph_optimize(ggml_cgraph * gf, bool tune_m4) {
+     const int n = gf->n_nodes;
+ 
+     std::vector<node_info> nodes;
+@@ -589,7 +589,7 @@ void ggml_graph_optimize(ggml_cgraph * gf, bool fuse_gdn) {
+             /*.fused =*/ {},
+         };
+ 
+-        const int f = ggml_metal_fusion_max(gf, i, fuse_gdn);
++        const int f = ggml_metal_fusion_max(gf, i, tune_m4);
+ 
+         // add the fused tensors into the node info so we can unfuse them later
+         for (int k = 1; k < f; k++) {
+diff --git a/ggml/src/ggml-metal/ggml-metal-common.h b/ggml/src/ggml-metal/ggml-metal-common.h
+index dc775ec..9b6a27d 100644
+--- a/ggml/src/ggml-metal/ggml-metal-common.h
++++ b/ggml/src/ggml-metal/ggml-metal-common.h
+@@ -48,7 +48,7 @@ bool ggml_mem_ranges_check(ggml_mem_ranges_t mrs, const struct ggml_tensor * ten
+ //
+ // note: this implementation is generic and not specific to metal
+ //       if it proves to work well, we can start using it for other backends in the future
+-void ggml_graph_optimize(struct ggml_cgraph * gf, bool fuse_gdn);
++void ggml_graph_optimize(struct ggml_cgraph * gf, bool tune_m4);
+ 
+ // mat-mat vs mat-vec dispatch; used by both supports_op and ggml_metal_op_mul_mat*
+ bool ggml_metal_op_mul_mat_use_fwht (const struct ggml_tensor * op, size_t max_tg_mem);
+diff --git a/ggml/src/ggml-metal/ggml-metal-context.m b/ggml/src/ggml-metal/ggml-metal-context.m
+index cc608b5..763113d 100644
+--- a/ggml/src/ggml-metal/ggml-metal-context.m
++++ b/ggml/src/ggml-metal/ggml-metal-context.m
+@@ -499,7 +499,7 @@ enum ggml_status ggml_metal_graph_compute(ggml_metal_t ctx, struct ggml_cgraph *
+ 
+     @autoreleasepool {
+         ctx->gf = gf;
+-        const bool fuse_gdn = ggml_metal_fuse_gdn(ctx->lib);
++        const bool tune_m4 = ggml_metal_use_m4_max_tuning(ctx->lib);
+ 
+         // the main thread encodes [0, cb_start[0]) and the extra command buffer i encodes [cb_start[i], cb_start[i + 1])
+         // a fusion cannot span two command buffers, so each boundary moves to the end of the fusable group it falls
+@@ -512,7 +512,7 @@ enum ggml_status ggml_metal_graph_compute(ggml_metal_t ctx, struct ggml_cgraph *
+             for (int cb_idx = 0; cb_idx < n_cb; ++cb_idx) {
+                 const int target = MIN(n_main + cb_idx*n_per_cb, gf->n_nodes);
+                 while (i < target) {
+-                    i += ggml_metal_fusion_max(gf, i, fuse_gdn);
++                    i += ggml_metal_fusion_max(gf, i, tune_m4);
+                 }
+                 ctx->cb_start[cb_idx] = MIN(i, gf->n_nodes);
+             }
+@@ -574,7 +574,7 @@ enum ggml_status ggml_metal_graph_compute(ggml_metal_t ctx, struct ggml_cgraph *
+                 // a fusion cannot span two command buffers, so a chunk ends at the end of a fusable group
+                 int i1 = i0;
+                 while (i1 < MIN(i0 + n_nodes_chunk, gf->n_nodes)) {
+-                    i1 += ggml_metal_fusion_max(gf, i1, fuse_gdn);
++                    i1 += ggml_metal_fusion_max(gf, i1, tune_m4);
+                 }
+                 i1 = MIN(i1, gf->n_nodes);
+ 
+@@ -731,7 +731,7 @@ void ggml_metal_graph_optimize(ggml_metal_t ctx, struct ggml_cgraph * gf) {
+     //const int64_t t_start = ggml_time_us();
+ 
+     if (ctx->use_graph_optimize) {
+-        ggml_graph_optimize(gf, ggml_metal_fuse_gdn(ctx->lib));
++        ggml_graph_optimize(gf, ggml_metal_use_m4_max_tuning(ctx->lib));
+     }
+ 
+     //printf("%s: graph optimize took %.3f ms\n", __func__, (ggml_time_us() - t_start) / 1000.0);
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.cpp b/ggml/src/ggml-metal/ggml-metal-device.cpp
+index b5c656f..9f7b9fa 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-device.cpp
+@@ -1121,14 +1121,9 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mm(ggml_meta
+     return res;
+ }
+ 
+-bool ggml_metal_fuse_gdn(ggml_metal_library_t lib) {
+-    static const bool enabled = std::getenv("VIOLET_DISABLE_GDN") == nullptr;
+-    return enabled && lib && ggml_metal_use_m4_max_tuning(lib);
+-}
+-
+ bool ggml_metal_use_m4_max_tuning(ggml_metal_library_t lib) {
+     static const bool enabled = std::getenv("VIOLET_DISABLE_TUNING") == nullptr;
+-    return enabled && ggml_metal_device_get_props(ggml_metal_library_get_device(lib))->device_id == GGML_METAL_DEVICE_M4_MAX;
++    return enabled && lib && ggml_metal_device_get_props(ggml_metal_library_get_device(lib))->device_id == GGML_METAL_DEVICE_M4_MAX;
+ }
+ 
+ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv(ggml_metal_library_t lib, const ggml_tensor * op) {
+diff --git a/ggml/src/ggml-metal/ggml-metal-device.h b/ggml/src/ggml-metal/ggml-metal-device.h
+index 8adaa50..2af1111 100644
+--- a/ggml/src/ggml-metal/ggml-metal-device.h
++++ b/ggml/src/ggml-metal/ggml-metal-device.h
+@@ -146,7 +146,6 @@ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mm_id
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mm_id_zero    (ggml_metal_library_t lib);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mm_id         (ggml_metal_library_t lib, const struct ggml_tensor * op);
+ bool ggml_metal_use_m4_max_tuning(ggml_metal_library_t lib);
+-bool ggml_metal_fuse_gdn(ggml_metal_library_t lib);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv_id         (ggml_metal_library_t lib, const struct ggml_tensor * op, bool swiglu);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax            (ggml_metal_library_t lib, const struct ggml_tensor * op);
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_argmax_part       (ggml_metal_library_t lib);
+diff --git a/ggml/src/ggml-metal/ggml-metal-fusion.cpp b/ggml/src/ggml-metal/ggml-metal-fusion.cpp
+index 4b711d2..dc3150b 100644
+--- a/ggml/src/ggml-metal/ggml-metal-fusion.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-fusion.cpp
+@@ -9,6 +9,7 @@
+ #include <algorithm>
+ #include <cstddef>
+ #include <cstring>
++#include <cstdlib>
+ #include <set>
+ #include <string>
+ #include <vector>
+@@ -944,6 +945,68 @@ static bool ggml_metal_fusion_check_gdn_alpha(
+             (!ggml_metal_fusion_overlap(mul, x) || (x->data == mul->data && ggml_is_contiguous(x))));
+ }
+ 
++// Preserve the entire scale output alongside SiLU. This is not an elision
++// chain because the projection and scatter use different views of that row.
++static bool ggml_metal_fusion_check_hc_silu(
++        const ggml_metal_fusion *, const ggml_tensor * const * nodes,
++        const ggml_cgraph *, const int *, int, ggml_metal_fusion_mode mode) {
++    const ggml_tensor * scale = nodes[0], * silu = nodes[1];
++    const ggml_tensor * x = scale->src[0], * view = silu->src[0];
++    if (!x || !view || view->op != GGML_OP_VIEW || view->src[0] != scale ||
++            ggml_get_unary_op(silu) != GGML_UNARY_OP_SILU ||
++            ggml_get_op_params_f32(scale, 0) != 0.25f || ggml_get_op_params_f32(scale, 1) != 0.0f ||
++            x->ne[0] != 260 || x->ne[1] < 1 || x->ne[1] > 8 || !ggml_is_matrix(x) ||
++            view->ne[0] != 256 || view->ne[1] != x->ne[1] || !ggml_is_matrix(view) ||
++            !ggml_are_same_shape(x, scale) || !ggml_are_same_shape(view, silu) ||
++            x->type != GGML_TYPE_F32 || scale->type != GGML_TYPE_F32 ||
++            view->type != GGML_TYPE_F32 || silu->type != GGML_TYPE_F32 ||
++            !ggml_is_contiguous(x) || !ggml_is_contiguous(scale) || !ggml_is_contiguous(silu) ||
++            !ggml_is_contiguous_rows(view) || view->nb[1] != 260*sizeof(float)) {
++        return false;
++    }
++    return mode != GGML_METAL_FUSION_FULL ||
++           ((((uintptr_t) x->data | (uintptr_t) scale->data | (uintptr_t) silu->data) % sizeof(float)) == 0 &&
++            view->data == scale->data && !ggml_metal_fusion_overlap(silu, scale) &&
++            !ggml_metal_fusion_overlap(silu, x) &&
++            (!ggml_metal_fusion_overlap(scale, x) || x->data == scale->data));
++}
++
++static bool ggml_metal_fusion_check_hc_sigmoid(
++        const ggml_metal_fusion *, const ggml_tensor * const * nodes,
++        const ggml_cgraph * gf, const int * node_idxs, int idx, ggml_metal_fusion_mode mode) {
++    const ggml_tensor * sigmoid = nodes[0], * scale = nodes[1];
++    const ggml_tensor * x = sigmoid->src[0];
++    if (!x || scale->src[0] != sigmoid || ggml_get_unary_op(sigmoid) != GGML_UNARY_OP_SIGMOID ||
++            ggml_get_op_params_f32(scale, 0) != 2.0f || ggml_get_op_params_f32(scale, 1) != 0.0f ||
++            ggml_node_get_use_count(gf, node_idxs[idx]) != 1 ||
++            x->ne[0] != 4 || x->ne[1] < 1 || x->ne[1] > 8 || !ggml_is_matrix(x) ||
++            !ggml_are_same_shape(x, scale) || !ggml_is_contiguous_rows(x) ||
++            x->nb[1] != 260*sizeof(float) || !ggml_is_contiguous(scale) ||
++            x->type != GGML_TYPE_F32 || sigmoid->type != GGML_TYPE_F32 || scale->type != GGML_TYPE_F32) {
++        return false;
++    }
++    return mode != GGML_METAL_FUSION_FULL ||
++           ((((uintptr_t) x->data | (uintptr_t) scale->data) % sizeof(float)) == 0 &&
++            !ggml_metal_fusion_overlap(scale, x));
++}
++
++static bool ggml_metal_fusion_is_hc(ggml_metal_fusion_id id) {
++    return id == GGML_METAL_FUSION_HC_SILU || id == GGML_METAL_FUSION_HC_SIGMOID;
++}
++
++// Allocation, graph packing and dispatch must agree on the enabled patterns.
++static bool ggml_metal_fusion_enabled(ggml_metal_fusion_id id, bool tune_m4) {
++    if (ggml_metal_fusion_is_hc(id)) {
++        static const bool hc = std::getenv("VIOLET_DISABLE_HC_ACTIVATIONS") == nullptr;
++        return tune_m4 && hc;
++    }
++    if (id == GGML_METAL_FUSION_GDN_ALPHA || id == GGML_METAL_FUSION_GDN_NORM) {
++        static const bool gdn = std::getenv("VIOLET_DISABLE_GDN") == nullptr;
++        return tune_m4 && gdn;
++    }
++    return true;
++}
++
+ // ---- patterns ------------------------------------------------------------
+ 
+ static const std::vector<ggml_op> ops_norm_mul         = { GGML_OP_NORM, GGML_OP_MUL };
+@@ -1020,6 +1083,8 @@ static const std::vector<ggml_metal_fusion> ggml_metal_fusions = {
+ 
+     { GGML_METAL_FUSION_SNAKE, ops_snake, {}, false, ggml_metal_fusion_check_snake },
+ 
++    { GGML_METAL_FUSION_HC_SILU,    { GGML_OP_SCALE, GGML_OP_VIEW, GGML_OP_UNARY }, {0}, true, ggml_metal_fusion_check_hc_silu },
++    { GGML_METAL_FUSION_HC_SIGMOID, { GGML_OP_UNARY, GGML_OP_SCALE }, {}, false, ggml_metal_fusion_check_hc_sigmoid },
+     { GGML_METAL_FUSION_GDN_ALPHA, ops_gdn_alpha, {}, false, ggml_metal_fusion_check_gdn_alpha },
+     { GGML_METAL_FUSION_GDN_CACHE, ops_gdn_cache, {}, true, ggml_metal_fusion_check_gdn_cache },
+ 
+@@ -1099,7 +1164,7 @@ static void ggml_metal_fusion_add_pattern_alloc_deps(
+ void ggml_metal_fusion_add_alloc_deps(
+         void * user_data,
+         void (*add_alloc_dep)(void *, ggml_tensor *, ggml_tensor *),
+-        ggml_cgraph * gf, bool fuse_gdn) {
++        ggml_cgraph * gf, bool tune_m4) {
+     for (int i = 0; i < gf->n_nodes; ++i) {
+         const ggml_metal_fusion * best = nullptr;
+         int best_raw = 0;
+@@ -1110,9 +1175,17 @@ void ggml_metal_fusion_add_alloc_deps(
+             }
+             if (ggml_metal_fusion_match_raw_pattern(gf, i, fusion.ops_all)) {
+                 const bool gdn = fusion.id == GGML_METAL_FUSION_GDN_ALPHA || fusion.id == GGML_METAL_FUSION_GDN_NORM;
+-                if (gdn && !fuse_gdn) {
++                if (!ggml_metal_fusion_enabled(fusion.id, tune_m4)) {
+                     continue;
+                 }
++                if (ggml_metal_fusion_is_hc(fusion.id)) {
++                    const int end = i + (int)fusion.ops_all.size() - 1;
++                    const int indexes[] = { i, end };
++                    const ggml_tensor * nodes[] = { gf->nodes[i], gf->nodes[end] };
++                    if (!fusion.check(&fusion, nodes, gf, indexes, 0, GGML_METAL_FUSION_STRUCTURAL)) {
++                        continue;
++                    }
++                }
+                 if (fusion.id == GGML_METAL_FUSION_MOE_SWIGLU || gdn) {
+                     const int indexes[] = { i, i + 1, i + 2, i + 3 };
+                     if (!fusion.check(&fusion, gf->nodes + i, gf, indexes, 0, GGML_METAL_FUSION_STRUCTURAL)) {
+@@ -1358,7 +1431,7 @@ const ggml_metal_fusion * ggml_metal_fusion_next(
+         int n_idxs,
+         int idx,
+         ggml_metal_fusion_mode mode,
+-        int * n_out, bool fuse_gdn) {
++        int * n_out, bool tune_m4) {
+     const ggml_metal_fusion * res = nullptr;
+     int best = 1;
+ 
+@@ -1388,7 +1461,7 @@ const ggml_metal_fusion * ggml_metal_fusion_next(
+             continue;
+         }
+ 
+-        if (!fuse_gdn && (fusion.id == GGML_METAL_FUSION_GDN_ALPHA || fusion.id == GGML_METAL_FUSION_GDN_NORM)) {
++        if (!ggml_metal_fusion_enabled(fusion.id, tune_m4)) {
+             continue;
+         }
+         if (!fusion.unsafe) {
+@@ -1450,7 +1523,7 @@ const ggml_metal_fusion * ggml_metal_fusion_next(
+ // could be fused, chaining patterns back-to-back. matching runs on the same filtered (view
+ // transparent) node sequence that the compute phase uses, so the returned count is the raw index
+ // span from idx to the last matched node (intermediate views are packed along).
+-int ggml_metal_fusion_max(const ggml_cgraph * gf, int idx, bool fuse_gdn) {
++int ggml_metal_fusion_max(const ggml_cgraph * gf, int idx, bool tune_m4) {
+     // a view node cannot start a pattern - pack it alone
+     if (ggml_op_is_empty(gf->nodes[idx]->op)) {
+         return 1;
+@@ -1474,7 +1547,7 @@ int ggml_metal_fusion_max(const ggml_cgraph * gf, int idx, bool fuse_gdn) {
+ 
+     while (i_f < n_idxs && total < GGML_METAL_FUSION_MAX) {
+         int len = 1;
+-        const ggml_metal_fusion * fusion = ggml_metal_fusion_next(gf, idxs, n_idxs, i_f, GGML_METAL_FUSION_STRUCTURAL, &len, fuse_gdn);
++        const ggml_metal_fusion * fusion = ggml_metal_fusion_next(gf, idxs, n_idxs, i_f, GGML_METAL_FUSION_STRUCTURAL, &len, tune_m4);
+         if (!fusion || total + len > GGML_METAL_FUSION_MAX) {
+             break;
+         }
+diff --git a/ggml/src/ggml-metal/ggml-metal-fusion.h b/ggml/src/ggml-metal/ggml-metal-fusion.h
+index 47174dc..37bd689 100644
+--- a/ggml/src/ggml-metal/ggml-metal-fusion.h
++++ b/ggml/src/ggml-metal/ggml-metal-fusion.h
+@@ -44,6 +44,8 @@ typedef enum ggml_metal_fusion_id {
+     GGML_METAL_FUSION_MOE_REDUCE,   // MUL + expert VIEWs + ADD chain (MoE output reduction)
+     GGML_METAL_FUSION_SSM_CONV_SILU, // SSM_CONV + UNARY (silu)
+     GGML_METAL_FUSION_MUL_MAT_ADD,  // MUL_MAT + ADD (residual added in the few-row MMA store)
++    GGML_METAL_FUSION_HC_SILU,
++    GGML_METAL_FUSION_HC_SIGMOID,
+     GGML_METAL_FUSION_GDN_ALPHA,    // ADD + SOFTPLUS + MUL on the small per-head gate
+     GGML_METAL_FUSION_GDN_NORM,     // RMS_NORM + MUL alongside SIGMOID, followed by MUL
+ } ggml_metal_fusion_id;
+@@ -59,7 +61,7 @@ ggml_metal_fusion_id ggml_metal_fusion_get_id(const struct ggml_metal_fusion * f
+ void ggml_metal_fusion_add_alloc_deps(
+         void * user_data,
+         void (*add_alloc_dep)(void *, struct ggml_tensor *, struct ggml_tensor *),
+-        struct ggml_cgraph * gf, bool fuse_gdn);
++        struct ggml_cgraph * gf, bool tune_m4);
+ 
+ // ---- shared fusion info ---------------------------------------------------
+ 
+@@ -94,11 +96,11 @@ const ggml_metal_fusion * ggml_metal_fusion_next(
+         int n_idxs,
+         int idx,
+         ggml_metal_fusion_mode mode,
+-        int * n_out, bool fuse_gdn);
++        int * n_out, bool tune_m4);
+ 
+ // optimize phase: maximum number of nodes starting at idx (a raw sequential graph index) that
+ // could be fused, chaining patterns back-to-back. returns at least 1.
+-int ggml_metal_fusion_max(const struct ggml_cgraph * gf, int idx, bool fuse_gdn);
++int ggml_metal_fusion_max(const struct ggml_cgraph * gf, int idx, bool tune_m4);
+ 
+ #ifdef __cplusplus
+ }
+diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+index 5ad8ff0..a5287a9 100644
+--- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+@@ -54,7 +54,7 @@ struct ggml_metal_op {
+         this->use_capture     = use_capture;
+         this->debug_graph     = debug_graph;
+         this->gf              = gf;
+-        this->fuse_gdn        = ggml_metal_fuse_gdn(lib);
++        this->tune_m4         = ggml_metal_use_m4_max_tuning(lib);
+ 
+         idxs.reserve(gf->n_nodes);
+ 
+@@ -89,7 +89,7 @@ struct ggml_metal_op {
+         assert(use_fusion());
+         assert(i0 >= 0 && i0 < n_nodes());
+ 
+-        return ggml_metal_fusion_next(gf, idxs.data(), (int) idxs.size(), i0, mode, n_out, fuse_gdn);
++        return ggml_metal_fusion_next(gf, idxs.data(), (int) idxs.size(), i0, mode, n_out, tune_m4);
+     }
+ 
+     // whether to attempt fusion; the toggle lives in the shared fusion debugging context owned
+@@ -118,7 +118,7 @@ struct ggml_metal_op {
+ 
+ private:
+     ggml_cgraph * gf;
+-    bool fuse_gdn;
++    bool tune_m4;
+ 
+     int idx_start;
+     int idx_end;
+@@ -829,6 +829,33 @@ int ggml_metal_op_acc(ggml_metal_op_t ctx, int idx) {
+ int ggml_metal_op_unary(ggml_metal_op_t ctx, int idx) {
+     ggml_tensor * op = ctx->node(idx);
+ 
++    if (ctx->use_fusion() &&
++            ((op->op == GGML_OP_SCALE && op->ne[0] == 260) ||
++             (op->op == GGML_OP_UNARY && op->ne[0] == 4))) {
++        int n = 1;
++        const auto * fusion = ctx->can_fuse(idx, GGML_METAL_FUSION_FULL, &n);
++        const auto id = fusion ? ggml_metal_fusion_get_id(fusion) : GGML_METAL_FUSION_NONE;
++        if (id == GGML_METAL_FUSION_HC_SILU || id == GGML_METAL_FUSION_HC_SIGMOID) {
++            ctx->count_fusions(fusion);
++            const bool silu = id == GGML_METAL_FUSION_HC_SILU;
++            const char * name = silu ? "kernel_hc_scale_silu" : "kernel_hc_sigmoid_scale";
++            auto p = ggml_metal_library_get_pipeline(ctx->lib, name);
++            if (!p.pipeline) {
++                p = ggml_metal_library_compile_pipeline(ctx->lib, name, name, nullptr);
++            }
++            ggml_metal_encoder_set_pipeline(ctx->enc, p);
++            ggml_metal_encoder_set_buffer(ctx->enc, ggml_metal_get_buffer_id(op->src[0]), 0);
++            ggml_metal_encoder_set_buffer(ctx->enc, ggml_metal_get_buffer_id(ctx->node(idx + 1)), silu ? 2 : 1);
++            if (silu) {
++                ggml_metal_encoder_set_buffer(ctx->enc, ggml_metal_get_buffer_id(op), 1);
++                ggml_metal_encoder_dispatch_threadgroups(ctx->enc, 1, op->ne[1], 1, 260, 1, 1);
++            } else {
++                ggml_metal_encoder_dispatch_threadgroups(ctx->enc, 1, 1, 1, 4*op->ne[1], 1, 1);
++            }
++            return n;
++        }
++    }
++
+     // the sigmoid and sqrt(softplus) TOPK_MOE fusions anchor at the gating unary node
+     if (op->op == GGML_OP_UNARY && ctx->use_fusion() &&
+         (ggml_get_unary_op(op) == GGML_UNARY_OP_SOFTPLUS || ggml_get_unary_op(op) == GGML_UNARY_OP_SIGMOID)) {
+@@ -6482,12 +6509,59 @@ bool ggml_metal_op_top_k_use_radix(const ggml_tensor * op) {
+     return ncols > ggml_metal_op_top_k_bitonic_ncols_thold();
+ }
+ 
++static bool ggml_metal_top_k_chunks_shape(const ggml_tensor * op) {
++    const ggml_tensor * x = op->src[0];
++    return x->type == GGML_TYPE_F32 && x->ne[0] == 248320 && ggml_nrows(x) == 1 &&
++           op->ne[0] == 10 && !op->view_src && ggml_is_contiguous(x) && ggml_is_contiguous(op);
++}
++
++static bool ggml_metal_top_k_chunks(ggml_metal_op_t ctx, int idx) {
++    const ggml_tensor * op = ctx->node(idx);
++    static const bool enabled = std::getenv("VIOLET_DISABLE_TOP_K_CHUNKS") == nullptr;
++    if (!enabled || !ggml_metal_top_k_chunks_shape(op) || !ggml_metal_use_m4_max_tuning(ctx->lib)) {
++        return false;
++    }
++    // A barrier between the two passes would serialize neighboring top-k
++    // operations. Let independent rows run concurrently as before.
++    if ((idx > 0 && ctx->node(idx - 1)->op == GGML_OP_TOP_K) ||
++            (idx + 1 < ctx->n_nodes() && ctx->node(idx + 1)->op == GGML_OP_TOP_K)) {
++        return false;
++    }
++    auto get = [&](const char * name) {
++        auto p = ggml_metal_library_get_pipeline(ctx->lib, name);
++        return p.pipeline ? p : ggml_metal_library_compile_pipeline(ctx->lib, name, name, nullptr);
++    };
++    auto chunks = get("kernel_top_k_f32_i32_simd10_chunks");
++    if (ggml_metal_pipeline_max_theads_per_threadgroup(chunks) < 1024) {
++        return false;
++    }
++    auto finish = get("kernel_top_k_f32_i32_simd10_finish");
++    ggml_metal_buffer_id partial = ggml_metal_get_buffer_id(op);
++    partial.offs += GGML_PAD(ggml_nbytes(op), 16);
++
++    ggml_metal_encoder_set_pipeline(ctx->enc, chunks);
++    ggml_metal_encoder_set_buffer(ctx->enc, ggml_metal_get_buffer_id(op->src[0]), 0);
++    ggml_metal_encoder_set_buffer(ctx->enc, partial, 1);
++    ggml_metal_encoder_dispatch_threadgroups(ctx->enc, 32, 1, 1, 1024, 1, 1);
++    ggml_metal_op_concurrency_reset(ctx);
++    ggml_metal_encoder_set_pipeline(ctx->enc, finish);
++    ggml_metal_encoder_set_buffer(ctx->enc, partial, 0);
++    ggml_metal_encoder_set_buffer(ctx->enc, ggml_metal_get_buffer_id(op), 1);
++    ggml_metal_encoder_dispatch_threadgroups(ctx->enc, 1, 1, 1, 32, 1, 1);
++    return true;
++}
++
+ size_t ggml_metal_op_top_k_extra(const ggml_tensor * op) {
+     GGML_ASSERT(op->op == GGML_OP_TOP_K);
+ 
+     const int64_t nrows = ggml_nrows(op->src[0]);
+     const size_t tensor_bytes = ggml_nbytes(op);
+ 
++    // Scratch behind the aligned output holds 11 key/index pairs per chunk.
++    if (ggml_metal_top_k_chunks_shape(op)) {
++        return GGML_PAD(tensor_bytes, 16) - tensor_bytes + 32*11*2*sizeof(uint32_t);
++    }
++
+     size_t total;
+     if (ggml_metal_op_top_k_use_radix(op)) {
+         const size_t bitonic = 2*sizeof(int32_t)*ggml_metal_op_top_k_bitonic_ncols_thold()*nrows;
+@@ -6503,7 +6577,9 @@ int ggml_metal_op_top_k(ggml_metal_op_t ctx, int idx) {
+     ggml_tensor * op = ctx->node(idx);
+ 
+     if (ggml_metal_op_top_k_use_radix(op)) {
+-        ggml_metal_op_top_k_radix(ctx, idx);
++        if (!ggml_metal_top_k_chunks(ctx, idx)) {
++            ggml_metal_op_top_k_radix(ctx, idx);
++        }
+     } else {
+         ggml_metal_op_top_k_bitonic(ctx, idx);
+     }
+diff --git a/ggml/src/ggml-metal/ggml-metal.cpp b/ggml/src/ggml-metal/ggml-metal.cpp
+index b974382..17a23b8 100644
+--- a/ggml/src/ggml-metal/ggml-metal.cpp
++++ b/ggml/src/ggml-metal/ggml-metal.cpp
+@@ -646,8 +646,8 @@ static void ggml_backend_metal_graph_optimize(ggml_backend_t backend, ggml_cgrap
+ 
+     // Keep external inputs live until the corresponding fused kernel has consumed them.
+     ggml_metal_device_t dev = (ggml_metal_device_t) backend->device->context;
+-    const bool fuse_gdn = ggml_metal_fuse_gdn(ggml_metal_device_get_library(dev));
+-    ggml_metal_fusion_add_alloc_deps(params->user_data, params->add_alloc_dep, cgraph, fuse_gdn);
++    const bool tune_m4 = ggml_metal_use_m4_max_tuning(ggml_metal_device_get_library(dev));
++    ggml_metal_fusion_add_alloc_deps(params->user_data, params->add_alloc_dep, cgraph, tune_m4);
+ 
+     ggml_metal_t ctx = (ggml_metal_t)backend->context;
+ 
+diff --git a/ggml/src/ggml-metal/kernels/argsort.metal b/ggml/src/ggml-metal/kernels/argsort.metal
+index fbd76e8..d3c4703 100644
+--- a/ggml/src/ggml-metal/kernels/argsort.metal
++++ b/ggml/src/ggml-metal/kernels/argsort.metal
+@@ -249,6 +249,102 @@ static inline uint ggml_top_k_f2ui(float x) {
+     return y;
+ }
+ 
++// Keep the best eleven (key, index) pairs. Pair eleven distinguishes a
++// truncated tie at the cutoff from a tie in which every index fits.
++static inline uint2 top_k_best_pair(uint2 p) {
++    const uint key = simd_max(p.x);
++    const uint idx = simd_min(p.x == key ? p.y : 0xffffffffu);
++    return uint2(key, idx);
++}
++
++kernel void kernel_top_k_f32_i32_simd10_chunks(
++        device const float * row,
++        device       uint2 * partial,
++        uint chunk [[threadgroup_position_in_grid]],
++        uint tid   [[thread_index_in_threadgroup]],
++        ushort lane [[thread_index_in_simdgroup]],
++        ushort sg   [[simdgroup_index_in_threadgroup]]) {
++    constexpr uint width = 248320/32;
++    constexpr uint threads = 1024;
++    constexpr uint items = (width + threads - 1)/threads;
++    const uint2 empty = uint2(0u, 0xffffffffu);
++    uint2 a[items];
++    FOR_UNROLL (uint i = 0; i < items; ++i) {
++        const uint col = i*threads + tid;
++        const uint idx = chunk*width + col;
++        a[i] = col < width ? uint2(ggml_top_k_f2ui(row[idx]), idx) : empty;
++    }
++
++    // Each SIMD group supplies a sorted list. Visit each lane's columns in
++    // index order so that the first equal key always has the smallest index.
++    threadgroup uint2 lists[11*32];
++    for (uint rank = 0; rank < 11; ++rank) {
++        uint2 best = a[0];
++        FOR_UNROLL (uint i = 1; i < items; ++i) {
++            if (a[i].x > best.x || best.y == empty.y) {
++                best = a[i];
++            }
++        }
++        const uint2 win = top_k_best_pair(best);
++        if (lane == 0) {
++            lists[rank*32 + sg] = win;
++        }
++        FOR_UNROLL (uint i = 0; i < items; ++i) {
++            if (a[i].y == win.y) {
++                a[i] = empty;
++            }
++        }
++    }
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    if (sg == 0) {
++        uint head = lane;
++        for (uint rank = 0; rank < 11; ++rank) {
++            const uint2 p = lane < threads/32 ? lists[head] : empty;
++            const uint2 win = top_k_best_pair(p);
++            if (lane == 0) {
++                partial[rank*32 + chunk] = win;
++            }
++            head += p.y == win.y ? 32 : 0;
++        }
++    }
++}
++
++kernel void kernel_top_k_f32_i32_simd10_finish(
++        device const uint2 * partial,
++        device         int * dst,
++        ushort lane [[thread_index_in_simdgroup]]) {
++    uint head = lane;
++    uint2 selected = uint2(0);
++    uint threshold = 0;
++    for (uint rank = 0; rank < 11; ++rank) {
++        const uint2 p = partial[head];
++        const uint2 win = top_k_best_pair(p);
++        if (rank == lane) {
++            selected = win;
++        }
++        if (rank == 9) {
++            threshold = win.x;
++        }
++        head += p.y == win.y ? 32 : 0;
++    }
++
++    // Match the original 32-SIMD-group compaction order. Above-threshold
++    // entries come first. Ties are column-ordered only when truncated.
++    const bool truncate = simd_shuffle(selected.x, 10) == threshold;
++    const bool tie = selected.x == threshold;
++    constexpr uint width = 248320/32;
++    const uint col = selected.y;
++    const uint order = (col/width << 23) | ((col%width)%32 << 18) | col;
++    const uint key = tie ? 0x80000000u | (truncate ? col : order) : order;
++    uint offset = 0;
++    FOR_UNROLL (ushort i = 0; i < 10; ++i) {
++        offset += simd_shuffle(key, i) < key;
++    }
++    if (lane < 10) {
++        dst[offset] = int(col);
++    }
++}
++
+ // Merge 32 descending lists into the ten largest keys in one SIMD group.
+ // Advance exactly one winning lane per step, including ties.
+ static inline uint top_k_pop(thread uint * keys, uint lane) {
+diff --git a/ggml/src/ggml-metal/kernels/unary.metal b/ggml/src/ggml-metal/kernels/unary.metal
+index aa91bde..15ac39e 100644
+--- a/ggml/src/ggml-metal/kernels/unary.metal
++++ b/ggml/src/ggml-metal/kernels/unary.metal
+@@ -40,6 +40,29 @@ inline T ggml_metal_log1p(T x) {
+     return select(r, x, tiny);
+ }
+ 
++// The first 256 columns drive the low-rank projection. Preserve all 260
++// scaled columns since the scatter weights read the last four later.
++kernel void kernel_hc_scale_silu(
++        device const float * x,
++        device       float * scaled,
++        device       float * activated,
++        uint2 pos [[thread_position_in_grid]]) {
++    const uint i = 260*pos.y + pos.x;
++    const float v = x[i]*0.25f + 0.0f;
++    scaled[i] = v;
++    if (pos.x < 256) {
++        activated[256*pos.y + pos.x] = v / (1.0f + exp(-v));
++    }
++}
++
++kernel void kernel_hc_sigmoid_scale(
++        device const float * x,
++        device       float * dst,
++        uint pos [[thread_position_in_grid]]) {
++    const float v = 1.0f / (1.0f + exp(-x[260*(pos/4) + pos%4]));
++    dst[pos] = v*2.0f;
++}
++
+ // Keep the same softplus formula as kernel_unary_impl.
+ kernel void kernel_gdn_alpha_32(
+         constant uint & stride,
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+index 477352a..ffbea90 100644
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -4259,6 +4259,7 @@ private:
+                             /* .result_q = */ spec_reject ? &slot.spec_draft_q : nullptr,
+                             /* .temp     = */ slot.task->params.sampling.temp,
+                             /* .seed     = */ slot.task->params.sampling.seed,
++                            /* .target_sampler = */ slot.smpl.get(),
+                         };
+ 
+                         drafting.push_back(&slot);
