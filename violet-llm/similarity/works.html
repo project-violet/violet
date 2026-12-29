@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Violet · 유사 작품과 태그 군집</title>
+<style>
+:root{--ink:#24223c;--violet:#6141bb;--muted:#68667d;--line:#dfdfec;--soft:#f4f1fc;--aqua:#0e7061}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;color:var(--ink);background:#f6f6fb;font:15px/1.55 system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif;word-break:keep-all}
+main{max-width:1180px;margin:auto;padding:30px 4vw 60px}
+h1,h2,h3,p{margin:0}
+h1{font-size:26px;letter-spacing:-.055em}
+h2{font-size:21px;line-height:1.4;letter-spacing:-.03em}
+h3{font-size:16px;line-height:1.4}
+p,small,.sub{color:var(--muted);font-size:13px}
+.num{font-variant-numeric:tabular-nums}
+button,input,select{color:inherit;border:1px solid var(--line);border-radius:9px;font:inherit;cursor:pointer;background:white;padding:8px 12px;max-width:100%}
+button:hover,select:hover{color:var(--violet);border-color:var(--violet)}
+button:disabled{opacity:.42;cursor:default}
+:focus-visible{outline:3px solid #bcacef;outline-offset:2px}
+input{cursor:text;flex:1;min-width:120px}
+.bar,.flex,.chips{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.bar{justify-content:space-between}
+.chips{gap:6px;margin-top:9px}
+.brand{font-size:11px;font-weight:780;color:var(--violet);letter-spacing:.16em}
+nav{display:flex;gap:6px;padding:4px;border-radius:11px;background:#e9e7f3}
+nav button{background:transparent;border:1px solid transparent;min-width:98px;font-weight:650}
+nav .on{background:white;color:var(--violet);box-shadow:0 1px 4px #2f225319}
+section,article,details{border-radius:15px;border:1px solid var(--line);padding:18px;background:white;min-width:0}
+section,details{margin-top:16px}
+#submit,.primary{background:var(--violet);border-color:var(--violet);color:white}
+#hint{margin-top:8px}
+#suggest{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:8px}
+#suggest:empty{display:none}
+#suggest button{text-align:left;font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#examples button,.chip{font-size:13px;border-radius:8px;padding:4px 8px;background:#f4f4f9;border-color:transparent}
+#examples button{color:var(--violet);background:var(--soft)}
+.chip:hover{border-color:var(--violet)}
+.chip small{margin-left:5px;font-size:11px}
+.chip.chosen{background:var(--violet);color:white}
+.chip.chosen small{color:#ede9ff}
+.focus{border-color:#d8cff4;background:linear-gradient(110deg,#faf7ff,#fff)}
+.focus h2{max-width:890px;overflow-wrap:anywhere}
+.focus .sub{margin:5px 0}
+.heading{margin:22px 0 10px}
+.heading p{margin-top:4px}
+#cards{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+article{display:flex;flex-direction:column;gap:7px}
+article .title{border:0;font-weight:650;font-size:16px;padding:0;line-height:1.4;text-align:left;overflow-wrap:anywhere}
+article .title:hover{text-decoration:underline}
+article .chips{margin-top:0}
+article .why{margin-top:auto;padding-top:6px;color:var(--aqua);font-size:12px}
+.score{color:var(--aqua);font-weight:700;font-size:14px}
+.rank{font-size:13px;font-weight:700;color:var(--violet)}
+#group{max-width:min(100%,420px)}
+.more{margin-top:10px;font-size:13px;padding:6px 10px}
+summary{cursor:pointer;color:var(--violet);font-weight:650}
+.tbl{overflow:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;margin:12px 0}
+th,td{white-space:nowrap;text-align:right;border-bottom:1px solid var(--line);padding:8px}
+th{font-size:12px;color:var(--muted)}
+th:first-child,td:first-child{text-align:left}
+details p{margin-top:10px}
+#foot{margin-top:20px}
+@media(max-width:730px){main{padding:18px 12px 44px}section,article,details{padding:14px}h1{font-size:23px}h2{font-size:19px}#cards,#suggest{grid-template-columns:1fr}#group{flex-basis:100%}nav{width:100%}nav button{flex:1}button,select{padding:8px}.heading select{width:100%}}
+</style>
+</head>
+<body>
+<main>
+<header class="bar">
+<div><div class="brand">VIOLET &nbsp; / &nbsp; OCR LAB</div><h1>작품과 태그 탐색</h1><p id="totals"></p></div>
+<nav><button id="works">유사 작품</button><button id="tags">태그 군집</button></nav>
+</header>
+<section>
+<form class="flex" id="form"><button id="back" type="button">← 이전</button><input type="search" id="query" aria-label="작품 또는 태그 검색" autocomplete="off"><button id="submit">찾기</button></form>
+<div id="suggest"></div>
+<div id="examples" class="chips"></div>
+<p id="hint"></p>
+</section>
+<section class="focus" id="focus"><h2>로컬 색인을 여는 중…</h2></section>
+<div class="heading bar">
+<div><h2 id="head"></h2><p id="note"></p></div>
+<select id="method" aria-label="추천 방식"><option value="0">혼합 · 직접 65% + SVD 35%</option><option value="1">직접 일치 · TF-IDF</option><option value="2">잠재 유사도 · SVD 128</option></select>
+</div>
+<div id="cards"></div>
+<div class="bar" id="pager" hidden></div>
+<details id="about">
+<summary>추천 기준과 검증 결과</summary>
+<div class="tbl"><table class="num"><thead><tr><th>방식</th><th>기존 태그 겹침</th><th>동일 시리즈 @10</th><th>동일 작가 @10</th></tr></thead><tbody id="evaluation"></tbody></table></div>
+<p id="explain"></p>
+<p>직접 일치는 희귀한 공통 태그에 더 큰 가중치를 줍니다. SVD는 작품에 붙은 태그를 128차원에 투영해서 비교합니다. 점수는 추천 순위에 쓰는 값이며 확률은 아닙니다. 제목과 작가는 검색, 표시, 중복 억제와 검증에만 사용합니다.</p>
+<p>태그가 5개 이상인 작품을 추천 후보로 사용합니다. 같은 태그 집합은 가장 작은 작품 번호로 대표하고, 태그 자카드 유사도 0.85 이상 또는 같은 제목에 작가도 겹치는 후보는 제외합니다. 서로 다른 판본이 남아 있을 수 있습니다.</p>
+<p>군집 이름은 중심에 가깝고 자주 나온 태그로 자동 생성했습니다. 96개와 192개는 평균 벡터를 뺀 뒤, 320개는 원래 벡터로 구면 K-평균을 적용했습니다. 세 구분은 독립적입니다. 1~9편에 등장한 태그는 가장 가까운 군집에 임시 배정했습니다.</p>
+</details>
+<p id="foot">로컬 OCR 표기 일치 기반 실험 · 제목과 작가가 없으면 작품 번호로 표시합니다. 일부 태그는 오독이나 긴 표현의 일부일 수 있습니다.</p>
+</main>
+<script type="application/octet-stream" id="bin">__BINARY__</script>
+<script>
+'use strict';
+const {tags,aliases,df,ids,profiles,reps,meta,offsets,clusters,modes,summary,metrics}=__CATALOG__;
+const $=id=>document.getElementById(id),fmt=x=>x.toLocaleString('ko-KR'),pct=n=>(100*n).toFixed(2)+'%';
+function el(tag,text,cls){const x=document.createElement(tag);if(text!==undefined)x.textContent=text;if(cls)x.className=cls;return x}
+function button(text,fn,cls){const b=el('button',text,cls);b.type='button';b.onclick=fn;return b}
+function decode(){
+ const src=$('bin').textContent,cut=reps.length*modes.length*10*4;
+ const u=new Uint8Array(cut+offsets[offsets.length-1]*2);
+ let j=0;
+ for(let i=0;i<src.length;i+=262144){
+  const part=atob(src.slice(i,i+262144));
+  for(let k=0;k<part.length;k++)u[j++]=part.charCodeAt(k);
+ }
+ if(j!==u.length)throw Error('Incomplete index');
+ $('bin').textContent='';
+ if(new Uint8Array(new Uint16Array([1]).buffer)[0]!==1){
+  const dv=new DataView(u.buffer);
+  for(let i=0;i<cut;i+=4)dv.setUint32(i,dv.getUint32(i,true),false);
+  for(let i=cut;i<u.length;i+=2)dv.setUint16(i,dv.getUint16(i,true),false);
+ }
+ return [new Uint32Array(u.buffer,0,cut/4),new Uint16Array(u.buffer,cut)];
+}
+const [neighbors,terms]=decode();
+const byID=new Map(ids.map((w,i)=>[w,i]));
+const lookup=new Map(tags.map((w,i)=>[w,i]));
+for(const [w,i] of Object.entries(aliases))lookup.set(w,i);
+const fold=q=>q.normalize('NFKC').toLowerCase().trim();
+const textIndex=meta.map(([t,a])=>fold(t+' '+a));
+const title=i=>meta[i][0]||'작품 #'+ids[i];
+const caption=i=>'#'+ids[i]+(meta[i][1]?' · '+meta[i][1]:'');
+const prev=[],sampleWorks=[];
+// Select examples from the local index so the template contains no catalog records.
+for(const label of ['야구','도서관','마법','회사']){
+ const t=lookup.get(label);
+ if(t===undefined)continue;
+ const p=reps.findIndex((w,i)=>meta[w][0]&&offsets[i+1]-offsets[i]>=10&&
+   terms.subarray(offsets[i],offsets[i+1]).includes(t));
+ if(p>=0)sampleWorks.push([label,ids[reps[p]]]);
+}
+let state={mode:'work',work:byID.get(sampleWorks[0]?.[1])??reps[0],tag:lookup.get('도서관')??0,size:'192',method:0,page:0};
+let candidates=[];
+function change(patch,remember=true){
+ if(remember)prev.push({...state});
+ state={...state,page:0,...patch};
+ render();
+}
+function goWork(w){change({mode:'work',work:w})}
+function goTag(t){change({mode:'tag',tag:t})}
+function member(p){return p<0?[]:Array.from(terms.subarray(offsets[p],offsets[p+1]))}
+function intersect(a,b){
+ let out=[],i=0,j=0;
+ while(i<a.length&&j<b.length){
+  if(a[i]===b[j]){out.push(a[i]);i++;j++}else if(a[i]<b[j])i++;else j++;
+ }
+ return out;
+}
+const rare=(a,b)=>df[a]-df[b]||a-b;
+function chips(list,cap=8,caption=false,selected=-1){
+ const div=el('div'),line=el('div',undefined,'chips');
+ let more=false;
+ const toggle=button('',()=>{more=!more;draw()},'more');
+ function draw(){
+  line.replaceChildren();
+  for(const t of list.slice(0,more?list.length:cap)){
+   const b=button(tags[t],()=>goTag(t),'chip'+(t===selected?' chosen':''));
+   if(caption)b.append(el('small',fmt(df[t])+(df[t]<10?'*':'')));
+   b.title=fmt(df[t])+'편 · 이 태그의 군집 열기';line.append(b);
+  }
+  toggle.textContent=more?'접기':fmt(list.length-cap)+'개 더 보기';
+ }
+ div.append(line);if(list.length>cap)div.append(toggle);
+ draw();return div;
+}
+function card(w,rank,score,source){
+ const art=el('article'),bar=el('div',undefined,'bar');
+ const list=member(profiles[w]);
+ bar.append(el('span',String(rank).padStart(2,'0')+'  /  #'+ids[w],'rank'));
+ bar.append(el('span',source?'유사도 '+score.toFixed(3):'군집 태그 '+score+'개','score num'));
+ art.append(bar,button(title(w),()=>goWork(w),'title'),el('p',(meta[w][1]||'작가 정보 없음')+' · 태그 '+fmt(list.length)+'개'));
+ const link=source?intersect(source,list).sort(rare):list.filter(t=>clusters[state.size].labels[t]===clusters[state.size].labels[state.tag]);
+ if(source&&link.length===0){
+  art.append(el('p','직접 겹치는 태그 없음 · 추천 작품의 태그','why'),chips(list.sort(rare),5));
+ }else{
+  art.append(el('p',source?'공통 태그 '+fmt(link.length)+'개':'같은 군집의 태그','why'),chips(link,6));
+ }
+ return art;
+}
+function renderWork(){
+ const w=state.work,p=profiles[w],list=member(p),focus=$('focus');
+ const row=el('div',undefined,'bar');
+ row.append(el('h2',title(w)),el('small','태그 '+fmt(list.length)+'개'));
+ focus.append(row,el('div',caption(w),'sub'));
+ $('head').textContent='유사 작품';
+ if(p<0){
+  focus.append(el('p','일치한 OCR 태그가 없어 추천을 계산하지 않았어요.'));
+  $('note').textContent='다른 작품 번호를 선택해 보세요.';return;
+ }
+ if(list.length<5)focus.append(el('p','태그가 5개 미만이라 추천 근거가 약해요.'));
+ focus.append(chips([...list].sort(rare),12));
+ $('note').textContent='공통 태그는 드문 순서로 표시해요. 제목을 누르면 그 작품을 기준으로 다시 찾아요.';
+ const base=(p*modes.length+state.method)*10;
+ for(let i=0;i<10;i++){
+  const code=neighbors[base+i];
+  $('cards').append(card(reps[code&131071],i+1,(code>>>17)/32767,list));
+ }
+}
+function renderTag(){
+ const t=state.tag,focus=$('focus'),catalog=clusters[state.size],n=catalog.labels[t];
+ const nav=el('div',undefined,'flex'),size=el('select'),group=el('select');
+ size.setAttribute('aria-label','군집 수');group.setAttribute('aria-label','군집 선택');group.id='group';
+ for(const v of ['96','192','320']){
+  const opt=el('option',v+'개 군집');opt.value=v;size.append(opt);
+ }
+ size.value=state.size;size.onchange=()=>change({size:size.value});
+ catalog.groups.forEach((g,i)=>{const o=el('option',String(i+1).padStart(3,'0')+'  '+g.label+' ('+g.members.length+')');o.value=String(i);group.append(o)});
+ group.value=String(n);group.onchange=()=>goTag(catalog.groups[Number(group.value)].members[0]);
+ nav.append(size,group);
+ const head=el('div',undefined,'bar');
+ head.append(el('h2',tags[t]+' · '+fmt(df[t])+'편'),nav);
+ focus.append(head);
+ $('head').textContent='이 태그가 있는 작품';
+ if(n<0){focus.append(el('p','OCR에서 일치한 작품이 없어 군집에 배정되지 않았어요.'));$('note').textContent='';return}
+ const g=catalog.groups[n];
+ focus.append(el('p','군집 '+(n+1)+' · '+g.members.length+'개 태그 · 숫자는 전체 등장 편수, *는 임시 배정'),chips([t,...g.members.filter(x=>x!==t)],30,true,t));
+ const found=[];
+ for(let p=0;p<reps.length;p++){
+  let seen=false,count=0;
+  for(let j=offsets[p];j<offsets[p+1];j++){
+   const id=terms[j];if(id===t)seen=true;
+   if(catalog.labels[id]===n)count++;
+  }
+  if(seen)found.push([p,count,count/Math.sqrt(offsets[p+1]-offsets[p])]);
+ }
+ found.sort((a,b)=>b[2]-a[2]||b[1]-a[1]||b[0]-a[0]);
+ $('note').textContent='태그 구성이 같은 작품을 묶은 '+fmt(found.length)+'편 · 작품 길이를 보정한 군집 태그 수 순서';
+ const pages=Math.ceil(found.length/10);
+ function display(){
+   const start=state.page*10;
+   $('cards').replaceChildren();
+   found.slice(start,start+10).forEach(([p,count],i)=>$('cards').append(card(reps[p],start+i+1,count,null)));
+   const bar=$('pager');bar.hidden=pages<2;
+   const step=i=>{state.page+=i;display();$('head').scrollIntoView({block:'start'})};
+   const a=button('← 이전',()=>step(-1)),b=button('다음 →',()=>step(1));
+   a.disabled=state.page===0;b.disabled=state.page>=pages-1;
+   bar.replaceChildren(a,el('span',fmt(state.page+1)+' / '+fmt(pages)),b);
+ }
+ display();
+}
+function render(){
+ const works=state.mode==='work';
+ $('works').className=works?'on':'';$('tags').className=works?'':'on';
+ $('back').disabled=!prev.length;$('method').hidden=!works;$('method').value=String(state.method);
+ $('query').placeholder=works?'작품 번호 · 제목 · 작가명':'태그 또는 동의어';
+ $('query').value=works?String(ids[state.work]):tags[state.tag];
+ $('examples').replaceChildren();$('suggest').replaceChildren();candidates=[];
+ $('hint').textContent=works?'태그를 누르면 같은 군집의 태그와 작품을 볼 수 있어요.':'태그로 군집을 찾거나 목록에서 직접 선택하세요.';
+ if(works)for(const [label,id] of sampleWorks){if(byID.has(id))$('examples').append(button(label+' 예시',()=>goWork(byID.get(id))))}
+ else for(const t of ['도서관','운동','야구','병원','회사','학교','여행','마법']){if(lookup.has(t))$('examples').append(button(t,()=>goTag(lookup.get(t))))}
+ $('focus').replaceChildren();$('cards').replaceChildren();$('pager').hidden=true;
+ if(works)renderWork();else renderTag();
+}
+function search(){
+ const q=fold($('query').value),works=state.mode==='work',box=$('suggest');
+ candidates=[];box.replaceChildren();
+ if(!q)return;
+ if(works){
+   const id=q.replace(/^#/,'');
+   if(/^\d+$/.test(id)&&byID.has(Number(id)))candidates=[byID.get(Number(id))];
+   else for(let i=ids.length-1;i>=0&&candidates.length<10;i--)if(String(ids[i]).includes(id)||textIndex[i].includes(q))candidates.push(i);
+   for(const i of candidates)box.append(button('#'+ids[i]+' · '+title(i),()=>goWork(i)));
+ }else{
+   const map=new Map();
+   for(const [w,i] of lookup)if(w.includes(q)&&(!map.has(i)||w===q))map.set(i,w);
+   candidates=[...map.keys()].sort((a,b)=>(b===lookup.get(q))-(a===lookup.get(q))||df[b]-df[a]).slice(0,10);
+   for(const i of candidates)box.append(button((tags[i]===map.get(i)?'':map.get(i)+' → ')+tags[i]+' · '+fmt(df[i])+'편',()=>goTag(i)));
+ }
+ $('hint').textContent=candidates.length?'검색 결과를 선택하세요.':'일치하는 항목이 없어요. 아래는 이전 선택의 결과예요.';
+}
+$('form').onsubmit=e=>{e.preventDefault();search();if(candidates.length)(state.mode==='work'?goWork:goTag)(candidates[0])};
+$('query').oninput=search;
+$('query').onfocus=()=>$('query').select();
+$('back').onclick=()=>{if(prev.length){state=prev.pop();render()}};
+$('works').onclick=()=>change({mode:'work'});
+$('tags').onclick=()=>change({mode:'tag'});
+$('method').onchange=()=>change({method:Number($('method').value)},false);
+$('totals').textContent=fmt(summary.tagged)+'편 추천 · '+fmt(df.filter(n=>n>0).length)+'개 태그 군집화';
+for(const [k,label] of Object.entries({random:'무작위',binary:'단순 일치',tfidf:'직접 일치',svd:'SVD',mix40:'직접 40% + SVD 60%',mix65:'직접 65% + SVD 35%'})){
+ const r=metrics.test[k],row=el('tr');
+ row.append(el('td',label),el('td',pct(r.mean_tag_jaccard)),el('td',pct(r.series_hit10)),el('td',pct(r.artist_hit10)));
+ $('evaluation').append(row);
+}
+$('explain').textContent='검증용 '+fmt(metrics.test_queries)+'편에서 기존 분류 태그의 평균 자카드 유사도를 비교했어요. 시리즈 정보가 있는 '+fmt(metrics.test.mix65.eligible_series)+'편과 작가 정보가 있는 '+fmt(metrics.test.mix65.eligible_artists)+'편에서는 같은 항목이 추천 10개 중 한 번 이상 나타난 비율을 셌어요. 취향이나 만족도 평가는 포함하지 않았어요.';
+if(typeof location!=='undefined'&&location.hash==='#clusters')state.mode='tag';
+render();
+</script>
+</body>
+</html>

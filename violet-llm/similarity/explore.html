@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Violet · 연관 태그 비교</title>
+<style>
+:root{--ink:#201e35;--accent:#5638ba;--sub:#635f79;--line:#e2e0ec;--bg:#f6f5fa}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.52 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo",system-ui,sans-serif;word-break:keep-all}
+main{max-width:1260px;margin:auto;padding:30px 4vw 65px}
+header,.flex,.bar,.nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header,.bar{justify-content:space-between}
+h1,h2,h3,p{margin:0}h1{font-size:27px;letter-spacing:-.05em}h2{font-size:25px;letter-spacing:-.04em}h3{font-size:17px}
+small,p,.meta{font-size:13px;color:var(--sub)}
+.brand{color:var(--accent);font-weight:750;letter-spacing:.15em;font-size:11px}
+button,input,select{border:1px solid var(--line);border-radius:9px;background:white;padding:8px 13px;color:inherit;font:inherit;cursor:pointer}
+button:hover,button:focus-visible{color:var(--accent);border-color:var(--accent)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #baadff;outline-offset:2px}
+input{flex:1;min-width:140px;cursor:text}
+.search,article,details{background:white;border:1px solid var(--line);border-radius:15px;padding:18px}
+.search{margin:20px 0}#submit{color:white;background:var(--accent);font-weight:600}
+.nav{gap:6px;margin-top:10px}
+.nav button{padding:4px 10px;font-size:13px;border-radius:20px;color:var(--accent)}
+.bar{margin:20px 0 12px}#note{margin-top:9px}
+#panels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+article{padding:14px 15px 10px;min-width:0;border-top:3px solid var(--c)}
+article p{font-size:12px;min-height:36px;margin:2px 0 4px}
+.item,.head{display:grid;grid-template-columns:21px minmax(0,1fr) 68px 57px;text-align:right;align-items:center;gap:4px;padding:8px 5px}
+.item{width:100%;border-radius:5px;border:0;border-top:1px solid #f2f1f6;font-size:14px;font-variant-numeric:tabular-nums}
+.item:hover{background:#f1eefc}
+.item b,.head span:nth-child(2){text-align:left;overflow-wrap:anywhere}
+.item b{font-weight:570}
+.item strong{color:var(--c);font-weight:600;font-size:13px}
+.item small{text-align:left;color:#88859c;font-size:12px}
+.head{font-size:11px;color:var(--sub)}
+.item span{font-size:13px;color:var(--sub)}
+#meta,.foot{margin:10px 0}
+details{margin-top:18px}
+summary{cursor:pointer;font-weight:650;color:var(--accent)}
+.tbl{overflow:auto}table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;font-variant-numeric:tabular-nums}
+td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+td:first-child,th:first-child{text-align:left}
+th{font-size:12px;color:var(--sub)}
+.best{color:#146658;font-weight:750;background:#edfaf5}
+#panels:empty{display:block}details p{margin:8px 0}
+@media(max-width:1000px){#panels{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:675px){#panels{grid-template-columns:minmax(0,1fr)}main{padding:18px 12px}h1{font-size:24px}.search,article,details{padding:13px}article p{min-height:auto}#panels{gap:12px}}
+</style>
+</head>
+<body>
+<main>
+<header><div><div class="brand">VIOLET &nbsp; / &nbsp; OCR &nbsp; v0.1.0</div><h1>연관 태그 비교</h1></div><div class="meta" id="context"></div></header>
+<section class="search">
+<form class="flex" id="search"><input type="search" id="q" placeholder="태그나 동의어 입력" aria-label="검색어" autocomplete="off"><button id="submit">찾기</button></form>
+<div class="nav" id="examples"></div><p id="note" aria-live="polite"></p>
+</section>
+<div class="bar"><div><h2 id="title"></h2><p id="subtitle"></p></div>
+<div class="flex"><button id="back">← 이전</button><select id="limit" aria-label="목록 크기"><option value="5">5개씩</option><option value="10" selected>10개씩</option><option value="20">20개씩</option></select></div></div>
+<p id="meta">태그를 누르면 그 태그를 기준으로 다시 비교해요. ‘함께’는 두 표기가 모두 나온 작품 수예요.</p>
+<div id="panels"></div>
+<p class="foot">점수는 같은 방식 안에서 순위를 비교할 때 쓰세요. 동의어 확률이나 분류 정확도를 뜻하지 않아요.</p>
+<details id="details"><summary>가린 태그 복원 결과와 검증 방법</summary>
+<div class="tbl"><table><thead><tr><th>방식</th><th>평균 회수율 @10</th><th>한 개 이상 적중</th><th>드문 태그 회수율</th><th>사전 관계 @10</th></tr></thead><tbody id="metrics"></tbody></table></div>
+<p id="eval"></p>
+<p>작품에서 보이는 태그마다 상위 50개 이웃을 찾아 점수를 합산했어요. SVD 직접 복원은 보이는 태그 전체를 128차원 공간에 투영해 점수를 계산했어요. 인기순은 훈련 작품에 등장한 횟수만 사용해요.</p>
+<p>사전 관계는 상하위와 연관 관계 중 표기가 서로 포함되지 않는 쌍을 양방향으로 조회한 결과예요. 표본이 작고 사전 자체가 같은 자료에서 만들어졌으므로 참고용이에요. 의미가 맞는지 사람이 채점한 결과는 없어요.</p>
+</details>
+</main>
+<script type="application/octet-stream" id="packed">__DATA__</script>
+<script>
+'use strict';
+const {names,alias,df,keys,stats,limit}=__META__;
+const $=id=>document.getElementById(id),fmt=n=>n.toLocaleString('ko-KR'),pct=x=>(x*100).toFixed(2)+'%';
+const lookup=new Map(names.map((t,i)=>[t,i]));
+for(const [w,i] of Object.entries(alias))lookup.set(w,i);
+const methods={
+ blend:['NPMI + SVD','두 방식이 모두 지지하는 관계를 우선하고, 함께 나온 표본이 적으면 낮춰요.','#6345bb'],
+ svd:['SVD 128','비슷한 태그들과 함께 쓰이는 표현을 찾습니다. 둘이 직접 만난 적이 없어도 나와요.','#086c68'],
+ npmi:['NPMI','각 태그의 출현 빈도를 고려해 우연보다 자주 만난 쌍을 찾습니다.','#a05b15'],
+ weighted:['길이 보정 코사인','태그가 많이 붙은 작품일수록 한 쌍에 주는 가중치를 낮춰요.','#8e4181'],
+ cosine:['코사인','같이 나온 작품 수를 두 태그의 작품 수의 기하평균으로 나눠요.','#4160a4'],
+ jaccard:['자카드','둘 중 하나라도 나온 작품에서 둘 다 나온 비율이에요.','#52794a'],
+ popular:['인기순'],projection:['SVD 직접 복원']};
+function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
+function btn(text,fn,cls){const b=el('button',text,cls);b.onclick=fn;return b}
+function unpack(){
+ const src=$('packed').textContent;
+ const arr=new Uint8Array(keys.length*names.length*limit*6);
+ let pos=0;
+ for(let i=0;i<src.length;i+=262144){
+  const raw=atob(src.slice(i,i+262144));
+  for(let j=0;j<raw.length;j++)arr[pos++]=raw.charCodeAt(j);
+ }
+ if(pos!==arr.length)throw Error('Incomplete payload');
+ $('packed').textContent='';return new DataView(arr.buffer);
+}
+const buf=unpack(),trail=[];
+let selected;
+function rows(k,t){
+ const start=(keys.indexOf(k)*names.length+t)*limit*6;
+ const out=[];
+ for(let i=0;i<Number($('limit').value);i++){
+  const offset=start+6*i,j=buf.getUint16(offset,true)-1;
+  if(j<0)break;
+  out.push([j,buf.getUint16(offset+2,true)/65535,buf.getUint16(offset+4,true)]);
+ }
+ return out;
+}
+function panel(k,t){
+ const [title,desc,color]=methods[k],card=el('article');card.style.setProperty('--c',color);
+ const head=el('div',undefined,'head');
+ head.append(...['#','태그','함께 (편)','점수'].map(x=>el('span',x)));
+ card.append(el('h3',title),el('p',desc),head);
+ let rank=0;
+ for(const [j,score,n] of rows(k,t)){
+  const b=btn(undefined,()=>openTag(names[j]),'item');
+  b.append(el('small',String(++rank)),el('b',names[j]),el('span',fmt(n)),el('strong',score.toFixed(3)));
+  b.title=names[j]+' 전체 '+fmt(df[j])+'편 · 기준 태그가 나온 작품 중 '+pct(n/df[t]);
+  card.append(b);
+ }
+ if(!rank)card.append(el('p','조건을 만족하는 이웃이 없어요.'));
+ return card;
+}
+function draw(){
+ const i=selected;
+ $('title').textContent=names[i];
+ $('back').disabled=trail.length===0;
+ $('subtitle').textContent=fmt(df[i])+'편에서 일치 · 전체 작품의 '+pct(df[i]/stats.all.works);
+ $('panels').replaceChildren();
+ if(df[i]<stats.min_train_works){
+  $('panels').append(el('p','표기가 나온 작품이 10편 미만이라 순위에서 제외했어요.'));return;
+ }
+ for(const k of ['blend','svd','npmi','weighted','cosine','jaccard'])$('panels').append(panel(k,i));
+}
+function suggestions(q){
+ const seen=new Map();
+ if(q){
+  for(const [w,i] of lookup)if(w.includes(q)&&(!seen.has(i)||w===q))seen.set(i,w);
+ }else{
+  for(const w of ['학교','도서관','회사','여행','야구','요리','임신','마법','병원'])seen.set(lookup.get(w),w);
+ }
+ const order=[...seen.keys()];
+ if(q)order.sort((a,b)=>(b===lookup.get(q))-(a===lookup.get(q))||df[b]-df[a]);
+ $('examples').replaceChildren(...order.slice(0,9).map(i=>{
+   const w=seen.get(i);return btn(w===names[i]?w:w+' → '+names[i],()=>openTag(w));
+ }));
+ return order.length;
+}
+function openTag(q,remember=true){
+ const i=lookup.get(q);
+ if(i===undefined){$('note').textContent=suggestions(q)?'위 목록에서 대표어를 선택하세요.':'등록된 표기가 없어요.';return}
+ if(remember&&selected!==undefined&&selected!==i)trail.push(selected);
+ selected=i;$('q').value=q;suggestions('');
+ $('note').textContent=(q===names[i]?'':q+' → '+names[i]+' · ')+'서로 포함되는 표기 쌍은 제외했어요. 직접 동시 출현을 쓰는 방식에는 5편 이상을 요구해요.';
+ draw();
+}
+$('search').onsubmit=e=>{e.preventDefault();openTag($('q').value.trim().normalize('NFC'))};
+$('q').oninput=()=>{const q=$('q').value.trim().normalize('NFC');$('note').textContent=suggestions(q)?'찾기 또는 추천 태그를 누르면 목록이 바뀝니다.':'등록된 표기가 없어요.'};
+$('back').onclick=()=>{if(trail.length)openTag(names[trail.pop()],false)};
+$('limit').onchange=draw;
+$('context').textContent=fmt(stats.all.works)+'편 · 추천 가능 '+fmt(stats.query_tags)+'개 태그 · 128차원';
+const metrics=stats.methods;
+for(const k of ['popular','cosine','jaccard','weighted','npmi','svd','blend','projection']){
+ const m=metrics[k],r=el('tr');r.append(el('td',methods[k][0]));
+ for(const col of ['recall10','hit10','rare_recall10']){
+  r.append(el('td',pct(m[col]),m[col]===Math.max(...Object.values(metrics).map(v=>v[col]))?'best':''));
+ }
+ r.append(el('td',m.links?m.links.all.found10+' / '+m.links.all.directions:'—'));$('metrics').append(r);
+}
+$('eval').textContent='훈련 '+fmt(stats.train.works)+'편과 겹치지 않는 '+fmt(stats.queries)+'개 태그 구성에서 약 20%씩 가렸어요. 평가 대상은 총 '+fmt(metrics.popular.targets)+'건이에요. 평균 회수율은 각 구성에서 가린 태그를 상위 10개로 얼마나 찾았는지 평균한 값이에요. 드문 태그는 훈련 작품의 1% 미만에 나타난 '+fmt(metrics.popular.rare_count)+'건을 모아 계산했어요.';
+openTag('도서관');
+</script>
+</body>
+</html>
