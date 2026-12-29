@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>OCR 태그 탐색기</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:980px;padding:36px 20px;background:#f5f5f2;color:#1b2729;font:16px/1.55 system-ui,sans-serif;word-break:keep-all}
+small,p,summary{color:#556265}small{font-size:13px}h1{font-size:30px;letter-spacing:-1px;margin:0 0 16px}
+section,form,nav{display:flex;flex-wrap:wrap;align-items:center;gap:8px}input,select,button{font:inherit;color:inherit;border:1px solid #bfcac7;border-radius:9px;background:white;padding:9px 12px}
+button,summary,select{cursor:pointer}button:hover{background:#e4f1ee}button:disabled{opacity:.4;cursor:auto}
+input{flex:1;min-width:190px}button[type=submit]{background:#0b6058;color:white;border-color:#0b6058}
+p{margin:10px 0;font-size:.9em}nav{margin:25px 0 12px}strong{flex:1}nav button{padding:5px 11px}
+article{padding:16px;margin:10px 0;background:white;border:1px solid #dee3df;border-radius:14px}
+article section{margin:10px 0}section button{font-size:14px;padding:5px 10px;background:#eef2f1;border:1px solid transparent}
+section .t2{color:#08554f;background:#d7f0e9}section .t1{color:#514b85;background:#eceafa}section .hit{border-color:#112d35}
+details{font-size:14px}details div{padding:6px 0;overflow-wrap:anywhere;border-top:1px solid #eee}summary{width:fit-content}
+</style>
+<small>로컬 인덱스　/　실험판</small>
+<h1>OCR 태그 탐색기</h1>
+<form id="search">
+<input id="q" type="search" placeholder="태그 또는 작품 번호" aria-label="태그 또는 작품 번호" autocomplete="off">
+<select id="tier" aria-label="검색 범위"><option value="2">엄격</option><option value="1">우선</option><option value="0">전체 채택</option><option value="3">기존 1,000편</option></select>
+<button type="submit">검색</button><button id="reset" type="button">초기화</button>
+</form>
+<p>띄어쓰기로 여러 태그를 함께 검색해. 태그를 누르면 조건에 추가돼. 근거에는 성인용 표현과 OCR 오타가 포함될 수 있어.</p>
+<section id="examples"></section>
+<p id="scope"></p>
+<nav><strong id="count" aria-live="polite"></strong><button id="prev">이전</button><button id="next">다음</button></nav>
+<main id="results"></main>
+<script>
+'use strict';
+/*CATALOG*/
+const el=id=>document.getElementById(id), fmt=n=>n.toLocaleString('ko-KR');
+const labels=['전체 채택','우선','엄격'], levels=[summary.broad,summary.priority,summary.strict];
+const states={accept:'채택',review:'보류',reject:'기각',absent:'미검출'};
+const lookup=new Map(names.map((w,i)=>[w,i]));
+for(const [w,i] of Object.entries(aliases)) lookup.set(w,i);
+const size=25;
+let hits=[], offset=0, wanted=[], level=2;
+function add(parent,type,text,cls=''){
+  const node=document.createElement(type);
+  node.textContent=text; node.className=cls; parent.append(node); return node;
+}
+function filter(){
+  level=Number(el('tier').value);
+  const tokens=el('q').value.trim().split(/\s+/).filter(Boolean);
+  wanted=tokens.filter(x=>!/^\d+$/.test(x)).map(t=>lookup.get(t));
+  const ids=tokens.filter(x=>/^\d+$/.test(x)).map(Number);
+  hits=works.filter(([id,rows])=>ids.every(i=>id===i) &&
+    (level===3 ? previous[id] && wanted.every(k=>previous[id].some(x=>x[0]===k)) :
+     (ids.length||rows.some(x=>x[1]>=level)) &&
+     wanted.every(k=>rows.some(x=>x[0]===k && x[1]>=level))));
+  offset=0;
+  const s=levels[level];
+  el('scope').textContent=level===3 ? '기존 실험판 '+fmt(summary.reference)+'건과 현재 CPU 판정을 대조해. 기존 결과는 정답지가 아니야.' :
+    fmt(summary.works)+'편 중 '+fmt(s.works)+'편에 '+fmt(s.types)+'종을 '+fmt(s.pairs)+'건 배정 · '+
+    '초록은 엄격, 보라는 우선 추가분, 회색은 전체 추가분';
+  render();
+}
+function render(){
+  const main=el('results');main.replaceChildren();
+  el('count').textContent=fmt(hits.length)+'편'+(hits.length?'　'+fmt(offset+1)+'–'+fmt(Math.min(hits.length,offset+size)):'');
+  el('prev').disabled=offset===0; el('next').disabled=offset+size>=hits.length;
+  if(!hits.length)add(main,'p','일치하는 결과가 없어. 범위를 넓히거나 태그 표기를 확인해 봐.');
+  for(const [id,all] of hits.slice(offset,offset+size)){
+    const rows=level===3?all:all.filter(x=>x[1]>=level), card=add(main,'article','');
+    add(card,'b','#'+id+'　');add(card,'small',rows.length+'개 · 전체 채택 '+all.length+'개');
+    if(previous[id]){
+      const compare=add(card,'details','');
+      add(compare,'summary','기존 실험판 '+previous[id].length+'개와 비교');
+      compare.open=level===3;
+      for(const [i,s] of previous[id]){
+        const current=all.find(r=>r[0]===i);
+        add(compare,'div',names[i]+' · '+(current?labels[current[1]]:states[s]),wanted.includes(i)?'hit':'');
+      }
+    }
+    if(!rows.length)continue;
+    const group=add(card,'section',''),details=add(card,'details','');
+    add(details,'summary','태그별 첫 근거 보기');
+    for(const [i,t,p,j,quote] of rows){
+      const button=add(group,'button',names[i],'t'+t+(wanted.includes(i)?' hit':''));
+      button.title=labels[t];
+      button.onclick=()=>{if(!wanted.includes(i)){el('q').value=(el('q').value+' '+names[i]).trim();filter()}};
+      add(details,'div',names[i]+' · '+labels[t]+' · '+p+'쪽 · 작품 '+j+'행　'+quote);
+    }
+  }
+}
+el('search').onsubmit=e=>{e.preventDefault();filter()};
+el('reset').onclick=()=>{el('q').value='';el('tier').value='2';filter()};
+el('tier').onchange=filter;
+el('prev').onclick=()=>{if(offset>=size){offset-=size;render()}};
+el('next').onclick=()=>{if(offset+size<hits.length){offset+=size;render()}};
+for(const word of ['학교','교복','아이돌','학교 교복']){
+  add(el('examples'),'button',word).onclick=()=>{el('q').value=word;filter()};
+}
+filter();
+</script>
+</html>

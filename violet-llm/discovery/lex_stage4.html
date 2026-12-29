@@ -1,0 +1,130 @@
+<!doctype html><html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>04 · 한국어 표기 복원</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1e2840;background:#f4f6fb;font:15px/1.6 system-ui,sans-serif;word-break:keep-all}
+main{max-width:1200px;margin:auto;padding:36px 4vw}a{color:#5141aa}h1,h2{letter-spacing:-.045em;margin:4px 0}h2{font-size:19px}
+small{color:#5c51a9;font-weight:650;letter-spacing:.08em}
+header,nav,.tiles,.tools{display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+section,article{background:white;border:1px solid #dfe4f0;padding:18px;border-radius:14px;margin:16px 0}
+article{flex:1 0 170px;margin:0;color:#536281}strong{font-size:26px;color:#49369f;display:block;letter-spacing:-.045em}
+p,summary{color:#566480;margin:7px 0 12px}button,select,input{border-radius:7px;border:1px solid #d1d9e7;background:white;font:inherit;color:inherit;padding:7px 12px}
+button,select,summary{cursor:pointer}button:disabled{opacity:.42;cursor:default}input{flex:auto;min-width:130px}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;white-space:nowrap}
+td,th{padding:10px 9px;border-bottom:1px solid #e8ebf2;text-align:left}
+th{font-size:13px;font-weight:620;color:#53617a}td:first-child{font-weight:650}.good{color:#007761;font-weight:650}
+.accent{color:#5038ac;font-weight:640}.warn{color:#a34422}
+.tools,nav{margin:12px 0}.tools{justify-content:flex-start}
+.word{border:none;background:#f3f1fa;color:#4736a1;font-weight:650;padding:5px 9px}
+#detail{padding:12px 16px;background:#f7f8fc;border-left:3px solid #7767c3;border-radius:6px;overflow-wrap:anywhere}
+#detail p{margin:3px 0}#detail b{font-size:16px}
+@media(max-width:650px){main{padding:16px 3vw}section{padding:12px}article{padding:12px;flex-basis:130px}h1{font-size:25px}}
+</style>
+<main>
+<header><div><small>태그 사전 실험　/　04</small><h1>한국어 표기 복원</h1></div><div><a href="comparison.csv">비교표 CSV</a>　<a href="../lex-stage3/index.html">3단계 ↗</a></div></header>
+<p>3단계의 모든 표기를 유지했다. 단어를 눌러 후보와 판정을 비교할 수 있다. 첫 화면은 별도 검토한 표기만 보여 준다. 모든 후보를 검색하려면 ‘전체 보기’를 누른다. 사전과 작품 검색에는 적용하지 않았다.</p>
+<div class="tiles" id="tiles"></div>
+<section>
+<header><h2>표현별 검토</h2><a href="reviewed.json">검토 목록 JSON</a></header>
+<div class="tools"><select id="scope" aria-label="표본">
+<option value="">모든 표본</option><option value="main">일반 표본</option><option value="known">기존 교정 41개</option>
+<option value="audit">과거 OCR 채택</option><option value="rejected">과거 OCR 미채택</option>
+<option value="normal">기존 정상 태그</option><option value="trim">원문 일부 대조군</option>
+</select><select id="mode" aria-label="검토 경로"></select>
+<input type="search" id="query" placeholder="현재 목록에서 검색" aria-label="표기 검색"><button id="reset">전체 보기</button></div>
+<p id="info"></p><div id="detail" aria-live="polite"></div>
+<div class="scroll"><table><thead><tr><th>원문</th><th>별도 검토</th><th>1순위</th><th>모델·받침 후보</th><th>분리 후보</th><th>주의 사항</th></tr></thead><tbody id="list"></tbody></table></div>
+<nav><button id="prev">← 이전</button><span id="count"></span><button id="next">다음 →</button></nav>
+</section>
+<section>
+<h2>기존 검토의 원형을 찾은 수</h2>
+<div class="scroll"><table><thead><tr><th>표본</th><th>표기 수</th><th>후보 포함</th><th>순위 1위</th><th>선택형</th><th>쌍 판정</th><th>검토 목록 포함</th></tr></thead><tbody id="summary"></tbody></table></div>
+<p>각 방식이 기존 검토에서 정한 표기까지 찾은 건수다. 1위는 자모 거리, 기존 대표어 여부와 빈도를 사용한다. 선택형은 원문과 최대 6개 후보 중 하나를 35B가 고른 결과다. 쌍 판정은 1위와 원문을 제시해 표기 차이로 본 경우다.</p>
+<p>‘검토 목록 포함’은 표기 쌍 판정, 재확인, ㅊ 받침 보충 중 한 경로 이상으로 정답이 검토 목록에 들어온 경우다. 상충 후보도 포함한다. 과거 OCR은 기존에 가까운 후보를 찾은 뒤 판독한 자료라 이 표로 전체 오타 복원율을 추정할 수 없다. 추가 경로는 1차 실험 결과를 본 뒤 도입했다.</p>
+<p id="risks"></p><details><summary>세부 기준</summary><p>별도 검토는 Codex가 표기만 보고 선별한 예시다. 이전의 네 쌍도 포함한다. 모델과 검토자가 같은 결론을 내렸다는 뜻은 아니다. 새 태그 적합성, 원본 이미지, 작품 내 의미는 검증하지 않았다. 3단계 T는 독립 태그 제안, V는 표기 오류 의심, F는 파편, U는 보류다. 원문 일부가 그대로 나오는 분리 후보는 오타 복원과 따로 본다. 두 글자와 충돌 후보는 자동 교정하지 않는다.</p></details>
+</section></main>
+<script>
+const {rows,stats:s}=__PAYLOAD__;
+const $=id=>document.getElementById(id);
+function node(tag,text,cls=''){const el=document.createElement(tag);el.textContent=text;el.className=cls;return el}
+function table(id,values){
+  const tr=node('tr','');
+  for(const v of values){const cell=node('td','');if(typeof v==='string'||typeof v==='number')cell.textContent=v;else cell.append(v);tr.append(cell)}
+  $(id).append(tr);
+}
+function tile(title,n){const el=node('article',title);el.append(node('strong',n));$('tiles').append(el)}
+const main=r=>!!r.stage3&&r.group!=='repair';
+tile('3단계 원문 보존',rows.filter(r=>r.stage3).length.toLocaleString('ko-KR')+'개');
+tile('일반 표본 검토 후보',rows.filter(r=>main(r)&&r.pool.length).length+'개');
+tile('별도 검토한 교정·표기',s.review.n+'쌍');
+tile('기존 대표어 밖 원형',s.review.outside+'개');
+const labels={known:'기존 교정',ocr:'과거 OCR 기본',expanded:'과거 OCR 확장',audit:'과거 OCR 합계',short:'그중 두 글자'};
+for(const [g,name] of Object.entries(labels)){
+  const r=s.controls[g];table('summary',[name,r.n,r.found,r.top,r.picked,r.batch,node('span',r.proposed,'accent')]);
+}
+$('risks').textContent='과거 OCR에서 채택하지 않았던 표기 300개 중 '+s.unsupported.pool_rejected+'개에서 같은 교정이 다시 제안됐다. 기존 정상 태그 '+s.normal.n+'개 중 '+s.normal.queue+'개에도 제안이 있었다. 원문은 모두 그대로다.';
+const modes={
+ approved:['별도 검토한 표기',r=>r.approved],
+ outside:['사전 밖 원형',r=>r.outside],
+ pool:['모델·받침 후보',r=>r.pool.length],
+ priority:['두 판정 일치·추가 검토',r=>r.status==='priority'],
+ conflict:['제안 충돌',r=>r.status==='conflict'],
+ copyMatch:['직접 생성과 검토 목록 일치',r=>r.direct&&r.pool.includes(r.direct)],
+ legacy:['ㅊ 받침 보충',r=>r.legacy],
+ copy:['직접 생성한 변경안',r=>r.direct],
+ trim:['원문 일부',r=>r.trim.length],
+ compound:['분리 후 교정 후보',r=>r.compound.length],
+ risk:['과거 미채택 재제안',r=>r.pool.some(t=>r.negatives.includes(t))],
+ missed:['검토 목록에서 누락',r=>r.target&&r.reference!=='trim'&&!r.pool.includes(r.target)],
+ none:['모델·받침 후보 없음',r=>!r.pool.length],
+ all:['전체 표현',()=>true]
+};
+for(const [key,[title]] of Object.entries(modes)){
+ const o=node('option',title);o.value=key;$('mode').append(o);
+}
+const list=a=>a.length?a.join(' · '):'—';
+const limit=a=>a.length>2?a.slice(0,2).join(' · ')+' 외 '+(a.length-2):list(a);
+const mark=v=>v==='1'?' (긍정)':v==='0'?' (부정)':'';
+function detail(r){
+  const pane=$('detail');pane.replaceChildren();
+  if(!r){pane.append(node('p','일치하는 표현이 없다.'));return}
+  pane.append(node('b',r.word+'　'+(r.stage3?'3단계 '+r.stage3:'과거 OCR 대조군')));
+  const lines=[
+    '별도 검토　'+(r.approved||'—')+(r.previous?' (이전 표기 검토에도 포함)':'')+(r.outside?' (기존 대표어 밖)':''),
+    '후보 순위　'+list(r.options),
+    '선택형　'+(r.pick||'—')+mark(r.verify)+'　 /　직접 생성 변경안　'+(r.direct||'—')+mark(r.confirm_copy),
+    '1위 재확인　'+(r.top||'—')+mark(r.top_vote)+'　 /　쌍 판정　'+(r.batch_vote?({V:'표기 차이',D:'구분·불명',S:'동의어',R:'관련'})[r.batch_vote]:'—'),
+    '받침 보충　'+(r.legacy||'—')+'　 /　분리 후 교정 후보　'+list(r.compound),
+    '주의 사항　'+list(r.flags)
+  ];
+  if(r.target)lines.push((r.reference==='trim'?'부분 문자열 검토':'대조 표기')+'　'+r.target);
+  if(r.negatives.length)lines.push('이전 미채택　'+list(r.negatives));
+  for(const line of lines)pane.append(node('p',line));
+}
+let page=0;
+const size=30;
+function draw(){
+ const scope=$('scope').value, mode=$('mode').value, q=$('query').value.trim().normalize('NFC');
+ const matches=rows.filter(r=>(!scope||(scope==='main'?main(r):r.reference===scope))&&modes[mode][1](r)&&
+   (!q||[r.word,r.approved,r.direct,r.target,...r.options,...r.pool,...r.trim,...r.compound].some(w=>w.includes(q))));
+ const n=matches.length,max=Math.max(1,Math.ceil(n/size));
+ page=Math.max(0,Math.min(page,max-1));
+ $('info').textContent=modes[mode][0]+' · '+n+'개';
+ $('list').replaceChildren();
+ const chunk=matches.slice(page*size,(page+1)*size);
+ detail(chunk[0]);
+ for(const r of chunk){
+   const button=node('button',r.word,'word');button.onclick=()=>detail(r);
+   table('list',[button,node('span',r.approved||'—','good'),r.options[0]||'—',node('span',list(r.pool),'accent'),limit(r.trim),node('span',limit(r.flags),'warn')]);
+ }
+ $('count').textContent=(page+1)+' / '+max;
+ $('prev').disabled=page===0;$('next').disabled=page===max-1;
+}
+function reset(mode){$('scope').value='';$('mode').value=mode;$('query').value='';page=0;draw()}
+$('prev').onclick=()=>{page--;draw()};$('next').onclick=()=>{page++;draw()};
+$('reset').onclick=()=>reset('all');
+$('scope').oninput=()=>{$('mode').value='all';page=0;draw()};
+$('mode').oninput=()=>{page=0;draw()};
+$('query').oninput=()=>{page=0;draw()};
+reset('approved');
+</script></html>

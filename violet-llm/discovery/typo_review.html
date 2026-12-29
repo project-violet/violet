@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OCR 표기 검토 · Violet</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f9;color:#212835;font:15px/1.55 system-ui,sans-serif;word-break:keep-all}
+main{max-width:1160px;margin:40px auto;padding:0 20px}h1{font-size:30px;letter-spacing:-1px;margin:.2em 0}
+h2{font-size:17px;margin:0}p{margin:6px 0}small,.dim{color:#566477;font-size:13px}
+header{margin-bottom:22px}section,article{background:white;border:1px solid #dde2e8;border-radius:12px;padding:16px 20px;margin:10px 0}
+strong{color:#155d55}section{background:#e8f6f3;border-color:#c8e1dc}summary{cursor:pointer}
+details{margin-top:10px}details p{overflow-wrap:anywhere;word-break:normal;white-space:pre-wrap;padding:10px 14px;background:#f4f6fa;border-radius:6px}
+nav{display:flex;flex-wrap:wrap;gap:8px;margin:24px 0 12px}input,select{font:inherit;border:1px solid #c6cddb;background:white;color:inherit;border-radius:8px;padding:10px;min-width:0;max-width:100%}
+input{flex:1 1 250px}.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.add{color:#116055;background:#dcf4ea}.old{color:#593993;background:#f0eafc}.hold{color:#4b576a;background:#edf0f5}
+.badge{font-size:13px;padding:3px 9px;border-radius:6px}.alt{color:#92430e}
+</style>
+<main>
+<header><small>VIOLET　/　고정 표본 1,000편</small><h1>OCR 표기 검토</h1>
+<p id="counts"></p>
+<p class="dim">대사에서 태그의 근거를 확인했다. 원본 이미지와 대조하지 않아 실제 인식 오류와 원문 오타는 구별할 수 없다.</p></header>
+<section>
+<h2>이번에 추가한 태그는 어디서 빠졌을까?</h2>
+<p id="breakdown"></p>
+<p class="dim">한 후보에 여러 사유가 겹치면 치환 방향, 검색어, 지지 작품 수 순으로 하나만 센다. 원문과 V4는 보존했다.</p>
+</section>
+<nav>
+<select id="group" aria-label="검토 범위"><option value="add">이번 추가</option><option value="extra">새 명사 후보</option><option value="compete">같은 작품의 다른 표기 · 새 후보</option><option value="fuzzy">기존 자모 후보</option><option value="published">V4 반영분</option><option value="all">전체</option></select>
+<select id="meaning" aria-label="판독 결과"><option value="">모든 판독 결과</option></select>
+<input id="search" type="search" placeholder="작품 번호, 오타, 태그, 대사 검색" aria-label="검색">
+</nav>
+<p class="dim" id="notice" role="status"></p>
+<div id="list"></div>
+</main>
+<script type="application/json" id="data"><!--REVIEW--></script>
+<script>
+const get=id=>document.getElementById(id)
+const [report,rows]=JSON.parse(get('data').textContent)
+const fmt=n=>n.toLocaleString('ko-KR')
+get('counts').textContent=report.added_works+'편에 '+(report.after.pairs-report.before.pairs)+'건 추가　·　전체 배정 '+fmt(report.before.pairs)+' → '+fmt(report.after.pairs)+'　·　고유 태그 '+fmt(report.before.tags)+' → '+fmt(report.after.tags)
+get('breakdown').textContent=Object.entries(report.added_by_stage).sort((a,b)=>b[1]-a[1]).map(([k,v])=>(k==='기존 후보'?'기존 모델 미선택':k)+' '+v+'건').join('　·　')
+for(const label of new Set(rows.map(r=>r.reading)))get('meaning').add(new Option(label,label))
+const groups={add:r=>r.added,extra:r=>r.route==='extra',compete:r=>r.route==='extra'&&r.alternative,
+fuzzy:r=>r.route==='fuzzy',published:r=>r.in_v4,all:()=>true}
+const route={fuzzy:'기존 자모',extra:'확장 명사',legacy:'받침 복원',spelling:'지정 오타'}
+function put(parent,tag,text,cls=''){
+ const child=document.createElement(tag)
+ child.className=cls
+ child.textContent=text
+ parent.append(child)
+ return child
+}
+function render(){
+ const term=get('search').value.trim(), label=get('meaning').value
+ const filtered=rows.filter(r=>groups[get('group').value](r)&&(!label||r.reading===label)&&
+  (!term||[r.work_id,r.word,r.tag,r.alternative,r.quote].join(' ').includes(term)))
+ get('notice').textContent=fmt(filtered.length)+'건　·　OCR 대사에는 성인용 표현이 포함될 수 있다. 신뢰도는 줄 전체에 대한 값이다.'
+ const out=document.createDocumentFragment()
+ for(const r of filtered){
+  const card=put(out,'article','')
+  const title=put(card,'div','','row')
+  put(title,'h2',r.word+' → '+r.tag)
+  put(title,'span',r.added?'이번 추가':r.in_v4?'V4 반영':'보류','badge '+(r.added?'add':r.in_v4?'old':'hold'))
+  put(card,'p',r.reading+'　·　'+route[r.route]+'　·　'+(r.route==='extra'?r.v4_search:r.model?'Qwen 선택':'Qwen 미선택'))
+  if(r.alternative)put(card,'p','다른 표기 후보　'+r.alternative+'　·　같은 작품 '+r.alternative_pages+'개 쪽에서 등장','alt')
+  if(!r.added&&r.review==='추가'&&r.label===1)put(card,'p',r.decision,'alt')
+  put(card,'div','작품 '+r.work_id+'　·　'+r.page+'쪽 '+r.line+'행　·　줄 신뢰도 '+(100*r.confidence).toFixed(1)+'%　·　'+r.change,'dim')
+  const detail=put(card,'details','')
+  put(detail,'summary','대사 근거 및 문장 점수','dim')
+  put(detail,'p',r.quote)
+  put(detail,'div','Kiwi 점수 변화 '+r.gain.toFixed(2)+'　·　'+r.screening+'　·　'+r.review+' 판독 '+r.review_id,'dim')
+ }
+ get('list').replaceChildren(out)
+}
+for(const id of ['group','meaning','search'])get(id).addEventListener('input',render)
+render()
+</script>
+</html>
