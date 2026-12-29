@@ -15,7 +15,11 @@ import ocr_common
 
 DEFAULT_MODELS = ROOT / ".runtime" / "coreml"
 REC_ONNX = "korean_PP-OCRv5_rec_mobile.onnx"
-DET_SHAPES = [(960, 672), (672, 960), (960, 960)]
+DET_SHAPES = [(1600, 1120), (1120, 1600), (1600, 1600)]
+# Read doubtful lines again with a slightly different crop and keep the most
+# confident text. Padding is (horizontal, vertical), relative to the line height.
+RETRY_BELOW = 0.9
+CROP_PADDING = [(0, 0), (0, -0.05), (0.05, 0.05)]
 # The GPU gains from batching; the Neural Engine is faster one line at a time.
 REC_WIDTHS = {
     "gpu": (8, [160, 320, 640, 1280]),
@@ -83,7 +87,7 @@ class Engine:
         metadata = session.get_modelmeta().custom_metadata_map
         self.characters = ["", *metadata["character"].splitlines(), " "]
         self.boxes = DBPostProcess(thresh=0.3, box_thresh=0.5, max_candidates=1000,
-                                   unclip_ratio=1.6, use_dilation=True, score_mode="fast")
+                                   unclip_ratio=1.3, use_dilation=True, score_mode="fast")
 
     def detect(self, image):
         import cv2
@@ -101,17 +105,40 @@ class Engine:
         return boxes
 
     def recognize(self, image, boxes, threshold: float) -> list[dict]:
+        texts = {}
+        pending = range(len(boxes))
+        for padding in CROP_PADDING:
+            for number, text, confidence in self.read_lines(image, boxes, pending, padding):
+                if number not in texts or confidence > texts[number][1]:
+                    texts[number] = (text, confidence)
+            pending = [number for number in pending if texts[number][1] < RETRY_BELOW]
+        texts = {n: item for n, item in texts.items() if item[0] and item[1] >= threshold}
+        results = []
+        for number in sorted(texts):
+            text, confidence = texts[number]
+            poly = [[int(round(float(x))), int(round(float(y)))] for x, y in boxes[number]]
+            xs, ys = zip(*poly)
+            results.append({"text": text, "confidence": round(confidence, 4),
+                            "bbox": [min(xs), min(ys), max(xs), max(ys)], "poly": poly})
+        return results
+
+    def read_lines(self, image, boxes, numbers, padding):
         import cv2
         import numpy as np
 
         groups = {w: [] for w in self.widths}
-        for number, box in enumerate(boxes):
-            quad = np.asarray(box, np.float32)
+        for number in numbers:
+            quad = np.asarray(boxes[number], np.float32)
             w = max(np.linalg.norm(quad[0] - quad[1]), np.linalg.norm(quad[2] - quad[3]))
             h = max(np.linalg.norm(quad[0] - quad[3]), np.linalg.norm(quad[1] - quad[2]))
             if h >= w * 1.5:
                 quad, w, h = quad[[1, 2, 3, 0]], h, w
-            w, h = max(1, int(w)), max(1, int(h))
+            dx, dy = padding[0] * h, padding[1] * h
+            across = (quad[1] - quad[0]) / max(np.linalg.norm(quad[1] - quad[0]), 1) * dx
+            down = (quad[3] - quad[0]) / max(np.linalg.norm(quad[3] - quad[0]), 1) * dy
+            quad = np.float32([quad[0] - across - down, quad[1] + across - down,
+                               quad[2] + across + down, quad[3] - across + down])
+            w, h = max(1, int(w + 2 * dx)), max(1, int(h + 2 * dy))
             wanted = max(8, math.ceil(48 * w / h))
             bucket = choose_width(wanted, self.widths)
             wanted = min(wanted, bucket)
@@ -121,7 +148,6 @@ class Engine:
             line = cv2.resize(crop, (wanted, 48)).transpose(2, 0, 1) / 127.5 - 1
             groups[bucket].append((number, line))
 
-        texts = {}
         for bucket, lines in groups.items():
             for start in range(0, len(lines), self.batch):
                 chunk = lines[start : start + self.batch]
@@ -130,19 +156,9 @@ class Engine:
                     batch[row, :, :, : line.shape[2]] = line
                 output = self.rec[bucket].predict({"x": batch})
                 for row, (number, _) in enumerate(chunk):
-                    text, confidence = decode_ctc(
+                    yield number, *decode_ctc(
                         output["idx"][row], output["conf"][row], self.characters
                     )
-                    if text and confidence >= threshold:
-                        texts[number] = (text, confidence)
-        results = []
-        for number in sorted(texts):
-            text, confidence = texts[number]
-            poly = [[int(round(float(x))), int(round(float(y)))] for x, y in boxes[number]]
-            xs, ys = zip(*poly)
-            results.append({"text": text, "confidence": round(confidence, 4),
-                            "bbox": [min(xs), min(ys), max(xs), max(ys)], "poly": poly})
-        return results
 
     def read(self, image, threshold: float) -> list[dict]:
         import numpy as np
