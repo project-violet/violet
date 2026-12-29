@@ -1,0 +1,2 @@
+# Unified diffs require a context marker on an otherwise blank context line.
+*.patch -whitespace

@@ -1,0 +1,248 @@
+diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+index e171dd2..5ad8ff0 100644
+--- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
++++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
+@@ -1865,8 +1865,12 @@ int ggml_metal_op_ssm_conv(ggml_metal_op_t ctx, int idx) {
+ 
+     const ggml_metal_buffer_id bid_dst = ggml_metal_get_buffer_id(n_fuse > 1 ? ctx->node(idx + n_fuse - 1) : op);
+ 
+-    // Use batched kernel for prefill (ne1 > 1) to reduce threadgroup dispatch overhead
+-    const bool use_batched = (ne1 > 1);
++    // Short four-tap convolutions have thousands of channels but very few tokens.
++    // Fill SIMD groups with channels, keeping the four-term dot product per lane.
++    static const bool enable_rows = std::getenv("VIOLET_DISABLE_SSM_ROWS") == nullptr;
++    const bool by_channel = enable_rows && ne10 == 4 && ne01 == 8192 && ne1 >= 1 && ne1 <= 8 &&
++            ggml_metal_use_m4_max_tuning(lib);
++    const bool use_batched = ne1 > 1 && !by_channel;
+ 
+     if (use_batched) {
+         // Determine the smallest power of 2 that's >= ne1, but <= 256
+@@ -1900,7 +1904,8 @@ int ggml_metal_op_ssm_conv(ggml_metal_op_t ctx, int idx) {
+         ggml_metal_encoder_set_buffer(enc, ggml_metal_get_buffer_id(op->src[1]), 2);
+         ggml_metal_encoder_set_buffer(enc, bid_dst, 3);
+ 
+-        ggml_metal_encoder_dispatch_threadgroups(enc, ne01, ne1, ne02, 1, 1, 1);
++        const int rows = by_channel ? 256 : 1;
++        ggml_metal_encoder_dispatch_threadgroups(enc, ne01/rows, ne1, ne02, rows, 1, 1);
+     }
+ 
+     if (n_fuse > 1 && ggml_metal_fusion_info_debug(ctx->finfo) > 1) {
+diff --git a/ggml/src/ggml-metal/kernels/ssm.metal b/ggml/src/ggml-metal/kernels/ssm.metal
+index c9db898..7f3d530 100644
+--- a/ggml/src/ggml-metal/kernels/ssm.metal
++++ b/ggml/src/ggml-metal/kernels/ssm.metal
+@@ -40,12 +40,10 @@ kernel void kernel_ssm_conv_f32_f32_4(
+         device const  void * src0,
+         device const  void * src1,
+         device       float * dst,
+-        uint3 tgpig[[threadgroup_position_in_grid]],
+-        uint3 tpitg[[thread_position_in_threadgroup]],
+-        uint3   ntg[[threads_per_threadgroup]]) {
+-    const int64_t ir = tgpig.x;
+-    const int64_t i2 = tgpig.y;
+-    const int64_t i3 = tgpig.z;
++        uint3 tpig[[thread_position_in_grid]]) {
++    const int64_t ir = tpig.x;
++    const int64_t i2 = tpig.y;
++    const int64_t i3 = tpig.z;
+ 
+     const int64_t nc  = FC_ssm_conv_nc;
+   //const int64_t ncs = args.ne00;
+@@ -53,14 +51,15 @@ kernel void kernel_ssm_conv_f32_f32_4(
+   //const int64_t n_t = args.ne1;
+   //const int64_t n_s = args.ne2;
+ 
+-    device const float4 * s = (device const float4 *) ((device const char *) src0 + ir*args.nb01 + i2*args.nb00 + i3*args.nb02);
++    // The starting address advances by one float per token.
++    device const packed_float4 * s = (device const packed_float4 *) ((device const char *) src0 + ir*args.nb01 + i2*args.nb00 + i3*args.nb02);
+     device const float4 * c = (device const float4 *) ((device const char *) src1 + ir*args.nb11);
+     device       float  * x = (device       float  *) ((device       char *) dst  + ir*args.nb0  + i2*args.nb1  + i3*args.nb2);
+ 
+     float sumf = 0.0f;
+ 
+     FOR_UNROLL (int64_t i0 = 0; i0 < nc/4; ++i0) {
+-        sumf += dot(s[i0], c[i0]);
++        sumf += dot(float4(s[i0]), c[i0]);
+     }
+ 
+     x[0] = FC_ssm_conv_silu ? sumf/(1.0f + exp(-sumf)) : sumf;
+diff --git a/src/llama-grammar.cpp b/src/llama-grammar.cpp
+index feda326..68dd410 100644
+--- a/src/llama-grammar.cpp
++++ b/src/llama-grammar.cpp
+@@ -7,6 +7,7 @@
+ #include <cmath>
+ #include <algorithm>
+ #include <cstdint>
++#include <cstdlib>
+ #include <limits>
+ #include <set>
+ #include <numeric>
+@@ -1272,7 +1273,7 @@ llama_grammar_stacks & llama_grammar_get_stacks(struct llama_grammar * grammar)
+ }
+ 
+ static void llama_grammar_accept_chr(
+-        struct llama_grammar       & grammar,
++        const llama_grammar        & grammar,
+         const llama_grammar_stack  & stack,
+               uint32_t               chr,
+               llama_grammar_stacks & new_stacks) {
+@@ -1681,6 +1682,35 @@ struct llama_grammar * llama_grammar_clone_impl(const struct llama_grammar & gra
+     return new llama_grammar(grammar);
+ }
+ 
++// Compute a conservative set of initial bytes for a union of character rules.
++// Leave token rules, inverse sets and ambiguous UTF-8 starts to the normal matcher.
++static bool llama_grammar_leads(const llama_grammar_stacks & stacks, bool * lead) {
++    if (stacks.size() > 64) {
++        return false;
++    }
++    std::fill_n(lead, 256, false);
++    for (const auto & stack : stacks) {
++        if (stack.empty()) {
++            continue;
++        }
++        const auto * pos = stack.back();
++        if (pos->type != LLAMA_GRETYPE_CHAR) {
++            return false;
++        }
++        for (uint32_t c = 1; c < 128; ++c) {
++            lead[c] |= llama_grammar_match_char(pos, c).first;
++        }
++        for (uint32_t c = 0xc2; c < 0xf8; ++c) {
++            const int remain = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
++            const uint32_t value = c & ((1u << (6 - remain)) - 1);
++            lead[c] |= value == 0 || llama_grammar_match_partial_char(pos, { value, remain });
++        }
++    }
++    std::fill(lead + 0x80, lead + 0xc2, true);
++    std::fill(lead + 0xf8, lead + 256, true);
++    return true;
++}
++
+ void llama_grammar_apply_impl(const struct llama_grammar & grammar, llama_token_data_array * cur_p) {
+     GGML_ASSERT(grammar.vocab != nullptr);
+ 
+@@ -1696,14 +1726,54 @@ void llama_grammar_apply_impl(const struct llama_grammar & grammar, llama_token_
+         }
+     }
+ 
++    // Screen large fallback batches only. Prefixes 0..255 are initial bytes,
++    // 256..511 the bytes following a leading space. Always run the original
++    // matcher on the survivors, including all ambiguous UTF-8 sequences.
++    static const bool enable_prefix = std::getenv("VIOLET_DISABLE_GRAMMAR_PREFIX") == nullptr;
++    bool allowed[512];
++    bool * lead = allowed;
++    bool * space = allowed + 256;
++    bool filter = false;
++    bool after_space = false;
++    if (enable_prefix && cur_p->size >= 4096) {
++        if (grammar.partial_utf8.n_remain > 0) {
++            // Only continuation bytes can extend an unfinished code point.
++            std::fill_n(lead, 256, false);
++            std::fill(lead + 0x80, lead + 0xc0, true);
++            filter = true;
++        } else if (grammar.partial_utf8.n_remain == 0) {
++            filter = llama_grammar_leads(grammar.stacks, lead);
++            if (filter && lead[' ']) {
++                llama_grammar_stacks next;
++                for (const auto & stack : grammar.stacks) {
++                    llama_grammar_accept_chr(grammar, stack, ' ', next);
++                }
++                after_space = llama_grammar_leads(next, space);
++            }
++        }
++    }
++
++    const auto * prefixes = filter ? &grammar.vocab->token_prefixes() : nullptr;
++    if (filter) {
++        if (!after_space) {
++            std::fill_n(space, 256, lead[' ']);
++        }
++        space[0] = lead[' '];
++        lead[0] = true; // EOG and empty pieces have separate rules.
++    }
++    const size_t capacity = filter ? std::min<size_t>(8192, cur_p->size) : cur_p->size;
+     std::vector<std::pair<std::vector<uint32_t>, llama_partial_utf8>> candidates_decoded;
+-    candidates_decoded.reserve(cur_p->size);
++    candidates_decoded.reserve(capacity);
+ 
+     llama_grammar_candidates candidates_grammar;
+-    candidates_grammar.reserve(cur_p->size);
++    candidates_grammar.reserve(capacity);
+ 
+     for (size_t i = 0; i < cur_p->size; ++i) {
+-        const llama_token id      = cur_p->data[i].id;
++        const llama_token id = cur_p->data[i].id;
++        if (prefixes && !allowed[prefixes->at(id)]) {
++            cur_p->data[i].logit = -INFINITY;
++            continue;
++        }
+         const std::string & piece = grammar.vocab->token_to_piece(id);
+ 
+         if (grammar.vocab->is_eog(id)) {
+diff --git a/src/llama-vocab.cpp b/src/llama-vocab.cpp
+index bc478f5..a22a13f 100644
+--- a/src/llama-vocab.cpp
++++ b/src/llama-vocab.cpp
+@@ -19,6 +19,7 @@
+ #include <forward_list>
+ #include <limits>
+ #include <map>
++#include <mutex>
+ #include <queue>
+ #include <set>
+ #include <string_view>
+@@ -2484,6 +2485,8 @@ struct llama_vocab::impl {
+     std::vector<token_data>                      id_to_token;
+ 
+     std::vector<llama_token> cache_special_tokens;
++    std::once_flag prefix_once;
++    std::vector<uint16_t> cache_token_prefix;
+     std::vector<std::string> cache_token_to_piece; // llama_token_to_piece(special = true);
+     using bpe_rank_key = std::pair<std::string_view, std::string_view>;
+     struct pair_hash {
+@@ -5023,6 +5026,29 @@ std::vector<llama_token> llama_vocab::tokenize(
+     return pimpl->tokenize(raw_text, add_special, parse_special);
+ }
+ 
++const std::vector<uint16_t> & llama_vocab::token_prefixes() const {
++    // Share a compact read-only table across samplers. Unconstrained decoding
++    // never requests it. Zero keeps EOG and empty pieces on their usual paths.
++    std::call_once(pimpl->prefix_once, [this]() {
++        const auto & pieces = pimpl->cache_token_to_piece;
++        auto & prefixes = pimpl->cache_token_prefix;
++        prefixes.resize(pieces.size());
++        for (size_t id = 0; id < pieces.size(); ++id) {
++            const auto & piece = pieces[id];
++            if (!piece.empty()) {
++                prefixes[id] = piece[0] == ' ' && piece.size() > 1 ?
++                        256 + (uint8_t) piece[1] : (uint8_t) piece[0];
++            }
++        }
++        for (llama_token id : pimpl->special_eog_ids) {
++            if (id >= 0 && (size_t) id < prefixes.size()) {
++                prefixes[id] = 0;
++            }
++        }
++    });
++    return pimpl->cache_token_prefix;
++}
++
+ const std::string & llama_vocab::token_to_piece(llama_token token) const {
+     return pimpl->token_to_piece(token);
+ }
+diff --git a/src/llama-vocab.h b/src/llama-vocab.h
+index 0c4f6ef..ee57f24 100644
+--- a/src/llama-vocab.h
++++ b/src/llama-vocab.h
+@@ -213,6 +213,9 @@ struct llama_vocab {
+                       int32_t   lstrip,
+                          bool   special) const;
+ 
++    // Compact byte prefixes for grammar filtering. Zero requires checking the full piece.
++    const std::vector<uint16_t> & token_prefixes() const;
++
+     // use cached data
+     const std::string & token_to_piece(llama_token token) const;
+ 

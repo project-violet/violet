@@ -1,0 +1,167 @@
+diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
+index 592758d..67fcfe4 100644
+--- a/common/CMakeLists.txt
++++ b/common/CMakeLists.txt
+@@ -111,6 +111,7 @@ add_library(${TARGET}
+     sampling.h
+     speculative.cpp
+     speculative.h
++    speculative-literals.h
+     subproc.cpp
+     subproc.h
+     trie.cpp
+diff --git a/common/speculative-literals.h b/common/speculative-literals.h
+new file mode 100644
+index 0000000..fa2701d
+--- /dev/null
++++ b/common/speculative-literals.h
+@@ -0,0 +1,81 @@
++#pragma once
++
++#include "common.h"
++#include "llama-cpp.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++
++// Optional vocabulary for a grammar-guided draft. Lines are tokenized independently,
++// so a template need not predict values or include any request content.
++struct common_mtp_literals {
++    std::vector<llama_token_data> tokens;
++
++    void init(const llama_vocab * vocab, const char * lines) {
++        tokens.clear();
++        if (!lines || !*lines || std::strlen(lines) > 4096) {
++            return;
++        }
++        const std::string text(lines);
++        for (size_t pos = 0; pos < text.size();) {
++            const size_t end = text.find('\n', pos);
++            for (const auto id : common_tokenize(vocab, text.substr(pos, end - pos), false, false)) {
++                if (llama_vocab_is_control(vocab, id) || llama_vocab_is_eog(vocab, id)) {
++                    continue;
++                }
++                if (std::none_of(tokens.begin(), tokens.end(), [id](const llama_token_data & t) { return t.id == id; })) {
++                    if (tokens.size() == 128) {
++                        tokens.clear();
++                        return;
++                    }
++                    tokens.push_back({id, 0.0f, 0.0f});
++                }
++            }
++            if (end == std::string::npos) {
++                break;
++            }
++            pos = end + 1;
++        }
++    }
++
++    // Uniqueness here is among hints only. The target checks every token.
++    bool complete(llama_sampler * grammar, llama_tokens & result, size_t minimum, size_t limit) const {
++        if (!grammar || tokens.empty() || result.size() >= limit) {
++            return false;
++        }
++        const size_t original = result.size();
++        llama_sampler_ptr state;
++        std::vector<llama_token_data> scratch;
++        while (result.size() < limit) {
++            scratch = tokens;
++            llama_token_data_array a = {scratch.data(), scratch.size(), -1, false};
++            llama_sampler_apply(state ? state.get() : grammar, &a);
++            llama_token next = LLAMA_TOKEN_NULL;
++            for (size_t i = 0; i < a.size; ++i) {
++                if (std::isfinite(a.data[i].logit)) {
++                    if (next != LLAMA_TOKEN_NULL) {
++                        next = LLAMA_TOKEN_NULL;
++                        break;
++                    }
++                    next = a.data[i].id;
++                }
++            }
++            if (next == LLAMA_TOKEN_NULL) {
++                break;
++            }
++            result.push_back(next);
++            if (result.size() < limit) {
++                if (!state) {
++                    state.reset(llama_sampler_clone(grammar));
++                }
++                llama_sampler_accept(state.get(), next);
++            }
++        }
++        if (result.size() > original && result.size() >= minimum) {
++            return true;
++        }
++        result.resize(original);
++        return false;
++    }
++};
+diff --git a/common/speculative.cpp b/common/speculative.cpp
+index 3a00707..129dadd 100644
+--- a/common/speculative.cpp
++++ b/common/speculative.cpp
+@@ -1,4 +1,5 @@
+ #include "speculative.h"
++#include "speculative-literals.h"
+ 
+ #include "common.h"
+ #include "ggml.h"
+@@ -16,6 +17,7 @@
+ #include <cassert>
+ #include <cmath>
+ #include <cstring>
++#include <cstdlib>
+ #include <fstream>
+ #include <iomanip>
+ #include <map>
+@@ -2070,6 +2072,8 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+     int32_t n_batch_tgt = 0;
+     std::vector<int32_t> verify_row0; // [n_seq] device row of the first verify row, see verify_h_rows
+ 
++    common_mtp_literals literals;
++
+     common_speculative_impl_draft_mtp(const common_params_speculative & params, uint32_t n_seq)
+         : common_speculative_impl(COMMON_SPECULATIVE_TYPE_DRAFT_MTP, n_seq, params.draft.n_max)
+         , params(params.draft)
+@@ -2123,6 +2127,10 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+         is_mem_shared = llama_get_ctx_other(ctx_dft) == ctx_tgt;
+         chain_heads   = n_mtp_layers > 1 && !is_mem_shared;
+ 
++        if (n_seq == 1 && !chain_heads && !is_mem_shared) {
++            literals.init(llama_model_get_vocab(llama_get_model(ctx_tgt)), std::getenv("VIOLET_MTP_LITERALS"));
++        }
++
+         llama_set_embeddings_nextn(ctx_tgt, true, /*masked*/ is_mem_shared);
+         llama_set_embeddings_nextn(ctx_dft, true, /*masked*/ true);
+ 
+@@ -2399,6 +2407,20 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+             grammar.reset(common_sampler_clone_grammar(dparams[0].target_sampler));
+         }
+ 
++        // A literal may replace only a suffix. Resuming MTP after a skipped
++        // step would require a hidden state that was never computed. process()
++        // catches up the draft KV from the target after verification.
++        // Reserve positions beyond four for cheap proposals. Avoid a short
++        // verification batch if a hint matches only one or two positions.
++        const bool use_literals = grammar && !literals.tokens.empty();
++        const int budget = use_literals ? std::min(4, params.n_max) : params.n_max;
++        auto complete = [&]() {
++            return use_literals && literals.complete(grammar.get(), *dparams[0].result, std::min(3, budget), params.n_max);
++        };
++        if (complete()) {
++            n_drafting = 0;
++        }
++
+         int i = 0;
+ 
+         while (n_drafting > 0) {
+@@ -2483,7 +2505,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
+                     dp.result_q->emplace_back(cur_p->data, cur_p->data + cur_p->size);
+                 }
+ 
+-                if (params.n_max <= (int) result.size()) {
++                if (complete() || budget <= (int) result.size()) {
+                     drafting[seq_id] = false;
+                     n_drafting--;
+                     continue;
