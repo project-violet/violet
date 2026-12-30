@@ -6,6 +6,7 @@ function element(){
 }
 const nodes=new Map(),document={createElement:element,getElementById(id){if(!nodes.has(id))nodes.set(id,element());return nodes.get(id)}};
 const payload=html.split('id="bin">')[1].split('</script>')[0];
+const graphMap=html.includes('const graphMap=')?JSON.parse(html.split('const graphMap=')[1].split(';\nif(graphMap)')[0]):null;
 document.getElementById('bin').textContent=payload;
 if(process.argv[3])assert.ok(Buffer.from(payload,'base64').equals(fs.readFileSync(process.argv[3])));
 vm.runInNewContext(html.split('<script>')[1].split('</script>')[0]+`
@@ -37,6 +38,20 @@ $('pager').children[2].onclick();assert.equal(state.page,1);
 $('cards').children[0].children[1].onclick();assert.equal(state.mode,'work');assert.equal($('cards').children.length,10);
 $('back').onclick();assert.equal(state.page,1);
 goTag(df.indexOf(0));assert.equal($('cards').children.length,0);
+if(graphMap?.levels.g192?.named){
+ const level=graphMap.levels.g192;
+ clusters.g192=level;
+ change({size:'g192'});
+ const named=level.groups.filter(g=>g.topic);
+ assert.equal(named.length,level.named);
+ const g=named.find(g=>!lookup.has(fold(g.topic.name)));
+ if(g){
+   input(g.topic.name);
+   assert.equal(state.tag,g.members[0]);
+   assert.equal($('focus').children[0].children[1].children[1].value,String(level.labels[state.tag]));
+ }
+ input('도서관');assert.equal(tags[state.tag],'도서관');
+}
 for(let i=0;i<reps.length;i++)for(let m=0;m<3;m++){
  const neighborsSeen=new Set();
  for(let j=0;j<10;j++){
@@ -46,5 +61,5 @@ for(let i=0;i<reps.length;i++)for(let m=0;m<3;m++){
  }
  assert.equal(neighborsSeen.size,10);
 }
-`,{document,assert,atob});
+`,{document,assert,atob,graphMap});
 console.log('Work lookup, title search, recommendations, cluster navigation, alias search, pagination and packed neighbors passed');

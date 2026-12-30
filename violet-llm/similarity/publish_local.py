@@ -1,8 +1,9 @@
 """Build a local, self-contained explorer and compact review DB; no network."""
-import base64, csv, json, sqlite3
+import argparse, base64, csv, json, sqlite3
 from contextlib import closing
 from works import Corpus, V1, HERE, DEST, log, metadata, np, editions
 from cluster import unit,MIN_DF
+import tag_map
 
 CONFIGS=[(96,True),(192,True),(320,False)]
 
@@ -93,18 +94,25 @@ def payload(c,info,ranked,modes,clusters):
 
 
 def render():
-    info=(DEST/'catalog-data.json').read_text().replace('<',r'\u003c').replace('&',r'\u0026')
+    info=(DEST/'catalog-data.json').read_text()
+    if (DEST/'tag-map.npz').is_file():
+        catalog=json.loads(info)
+        atlas=tag_map.embed(catalog['tags'],catalog['df'],DEST/'tag-map.npz',catalog['clusters'])
+        del catalog
+    else:
+        atlas=''
+    info=info.replace('<',r'\u003c').replace('&',r'\u0026')
     a,b=(HERE/'works.html').read_text().split('__BINARY__')
     with (DEST/'index.partial.html').open('wb') as f:
         f.write(a.encode())
         f.write(base64.b64encode((DEST/'catalog-data.bin').read_bytes()))
-        f.write(b.replace('__CATALOG__',info).encode())
+        f.write(b.replace('<!-- TAG_MAP -->',atlas).replace('__CATALOG__',info).encode())
     (DEST/'index.partial.html').replace(DEST/'index.html')
     for ext in ('bin','json'):
         (DEST/('catalog-data.'+ext)).unlink()
 
 
-def generate():
+def generate(html_only=False):
     c=Corpus()
     records=metadata(c)
     info=[]
@@ -119,11 +127,14 @@ def generate():
         assert not ban.intersection(ranked['index'][p].ravel().tolist())
     clusters=groups(c)
     log('clusters',[(k,len(v['groups'])) for k,v in clusters.items()])
-    database(c,info,ranked,modes,clusters['192'])
+    if not html_only:
+        database(c,info,ranked,modes,clusters['192'])
     payload(c,info,ranked,modes,clusters)
-    log('DB + payload complete')
+    log('Explorer payload complete')
 
 
 if __name__=='__main__':
-    generate()
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--html-only',action='store_true',help='Reuse rankings and skip the SQLite export')
+    generate(parser.parse_args().html_only)
     render()

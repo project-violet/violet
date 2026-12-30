@@ -33,7 +33,9 @@
     const tag = lookup.get(params.get('tag'));
     if (work !== undefined) state.work = work;
     if (tag !== undefined) state.tag = tag;
-    if (['96','192','320'].includes(params.get('size'))) state.size = params.get('size');
+    if (Object.hasOwn(clusters,params.get('size'))) state.size = params.get('size');
+    if (clusters.g192 && params.get('layout') === 'fa2') state.layout = 'fa2';
+    if ($('map-similarity') && !$('map-similarity').hidden && params.get('layout') === 'similarity') state.layout = 'similarity';
     if (['0','1','2'].includes(params.get('method'))) state.method = Number(params.get('method'));
     if (location.pathname === '/clusters') state.mode = 'tag';
     render();
@@ -41,10 +43,16 @@
       const path = state.mode === 'tag' ? '/clusters' : '/';
       const selection = new URLSearchParams({work:ids[state.work], tag:tags[state.tag],
                                              size:state.size, method:state.method});
+      const view = $('map-modes')?.dataset.view;
+      if (['fa2','similarity'].includes(state.layout)) selection.set('layout', state.layout);
+      if (state.mode === 'tag' && view) {
+        selection.set('view', view);
+      }
       compare.href = '/related#' + selection;
       history.replaceState(null, '', path + '#' + selection);
     }
     new MutationObserver(update).observe($('focus'), {childList:true});
+    if ($('map-modes')) new MutationObserver(update).observe($('map-modes'), {attributeFilter:['data-view']});
     update();
   }
 })();

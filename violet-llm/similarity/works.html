@@ -138,7 +138,7 @@ for(const label of ['야구','도서관','마법','회사']){
  if(p>=0)sampleWorks.push([label,ids[reps[p]]]);
 }
 let state={mode:'work',work:byID.get(sampleWorks[0]?.[1])??reps[0],tag:lookup.get('도서관')??0,size:'192',method:0,page:0};
-let candidates=[];
+let candidates=[],refreshMap;
 function change(patch,remember=true){
  if(remember)prev.push({...state});
  state={...state,page:0,...patch};
@@ -208,11 +208,15 @@ function renderTag(){
  const t=state.tag,focus=$('focus'),catalog=clusters[state.size],n=catalog.labels[t];
  const nav=el('div',undefined,'flex'),size=el('select'),group=el('select');
  size.setAttribute('aria-label','군집 수');group.setAttribute('aria-label','군집 선택');group.id='group';
- for(const v of ['96','192','320']){
-  const opt=el('option',v+'개 군집');opt.value=v;size.append(opt);
+ for(const [v,c] of Object.entries(clusters)){
+  const opt=el('option',(v.startsWith('g')?'Leiden':'K-평균')+' · '+c.groups.length+'개 군집');opt.value=v;size.append(opt);
  }
  size.value=state.size;size.onchange=()=>change({size:size.value});
- catalog.groups.forEach((g,i)=>{const o=el('option',String(i+1).padStart(3,'0')+'  '+g.label+' ('+g.members.length+')');o.value=String(i);group.append(o)});
+ catalog.groups.forEach((g,i)=>{
+  const name=g.topic?.name||(catalog.named!==undefined?'이름 보류 · ':'')+g.label;
+  const o=el('option',String(i+1).padStart(3,'0')+'  '+name+' ('+g.members.length+')');
+  o.value=String(i);group.append(o);
+ });
  group.value=String(n);group.onchange=()=>goTag(catalog.groups[Number(group.value)].members[0]);
  nav.append(size,group);
  const head=el('div',undefined,'bar');
@@ -221,7 +225,7 @@ function renderTag(){
  $('head').textContent='이 태그가 있는 작품';
  if(n<0){focus.append(el('p','OCR에서 일치한 작품이 없어 군집에 배정되지 않았어요.'));$('note').textContent='';return}
  const g=catalog.groups[n];
- focus.append(el('p','군집 '+(n+1)+' · '+g.members.length+'개 태그 · 숫자는 전체 등장 편수, *는 임시 배정'),chips([t,...g.members.filter(x=>x!==t)],30,true,t));
+ focus.append(el('p','군집 '+(n+1)+' · '+(g.topic?g.topic.name+' · ':'')+g.members.length+'개 태그 · 숫자는 전체 등장 편수, *는 임시 배정'),chips([t,...g.members.filter(x=>x!==t)],30,true,t));
  const found=[];
  for(let p=0;p<reps.length;p++){
   let seen=false,count=0;
@@ -250,7 +254,7 @@ function render(){
  const works=state.mode==='work';
  $('works').className=works?'on':'';$('tags').className=works?'':'on';
  $('back').disabled=!prev.length;$('method').hidden=!works;$('method').value=String(state.method);
- $('query').placeholder=works?'작품 번호 · 제목 · 작가명':'태그 또는 동의어';
+ $('query').placeholder=works?'작품 번호 · 제목 · 작가명':clusters[state.size].named?'태그 · 동의어 · 군집명':'태그 또는 동의어';
  $('query').value=works?String(ids[state.work]):tags[state.tag];
  $('examples').replaceChildren();$('suggest').replaceChildren();candidates=[];
  $('hint').textContent=works?'태그를 누르면 같은 군집의 태그와 작품을 볼 수 있어요.':'태그로 군집을 찾거나 목록에서 직접 선택하세요.';
@@ -258,6 +262,7 @@ function render(){
  else for(const t of ['도서관','운동','야구','병원','회사','학교','여행','마법']){if(lookup.has(t))$('examples').append(button(t,()=>goTag(lookup.get(t))))}
  $('focus').replaceChildren();$('cards').replaceChildren();$('pager').hidden=true;
  if(works)renderWork();else renderTag();
+ if(refreshMap)refreshMap();
 }
 function search(){
  const q=fold($('query').value),works=state.mode==='work',box=$('suggest');
@@ -271,8 +276,23 @@ function search(){
  }else{
    const map=new Map();
    for(const [w,i] of lookup)if(w.includes(q)&&(!map.has(i)||w===q))map.set(i,w);
-   candidates=[...map.keys()].sort((a,b)=>(b===lookup.get(q))-(a===lookup.get(q))||df[b]-df[a]).slice(0,10);
-   for(const i of candidates)box.append(button((tags[i]===map.get(i)?'':map.get(i)+' → ')+tags[i]+' · '+fmt(df[i])+'편',()=>goTag(i)));
+   const hits=[...map.keys()].sort((a,b)=>df[b]-df[a]).slice(0,10);
+   const add=(id,label)=>{candidates.push(id);box.append(button(label,()=>goTag(id)))};
+   const addTag=i=>add(i,(tags[i]===map.get(i)?'':map.get(i)+' → ')+tags[i]+' · '+fmt(df[i])+'편');
+   const exact=lookup.get(q);
+   if(exact!==undefined)addTag(exact);
+   const catalog=clusters[state.size];
+   if(catalog.named){
+     const key=q.replace(/\s/g,'');
+     const matches=catalog.groups.filter(g=>g.topic).map(g=>({
+       g,words:[g.topic.name,g.topic.short_name].map(w=>fold(w).replace(/\s/g,''))
+     })).filter(hit=>hit.words.some(w=>w.includes(key)));
+     matches.sort((a,b)=>Number(b.words.includes(key))-Number(a.words.includes(key)));
+     for(const {g} of matches.slice(0,3)){
+       add(g.members[0],'군집 · '+g.topic.name+' · '+fmt(g.members.length)+'개 태그');
+     }
+   }
+   for(const i of hits)if(i!==exact&&candidates.length<10)addTag(i);
  }
  $('hint').textContent=candidates.length?'검색 결과를 선택하세요.':'일치하는 항목이 없어요. 아래는 이전 선택의 결과예요.';
 }
@@ -293,5 +313,6 @@ $('explain').textContent='검증용 '+fmt(metrics.test_queries)+'편에서 기�
 if(typeof location!=='undefined'&&location.hash==='#clusters')state.mode='tag';
 render();
 </script>
+<!-- TAG_MAP -->
 </body>
 </html>

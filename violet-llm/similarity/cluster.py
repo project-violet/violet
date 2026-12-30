@@ -56,6 +56,16 @@ def ari(a,b):
     return float((common-expected)/max((f+s)*.5-expected,1e-9))
 
 
+def known_pairs(tags,df):
+    idx={t:i for i,t in enumerate(tags)}
+    with closing(read_db(SOURCE/'lex-100k/lexicon.sqlite')) as db:
+        lookup={w:idx[t] for w,t in db.execute('select word,tag from lookup')}
+        skip=nested(lookup,len(tags))
+        links=[(idx[a],idx[b]) for a,b in db.execute("select src,dst from link where kind in ('related','broader')")
+               if a in idx and b in idx and idx[a] not in skip[idx[b]] and min(df[idx[a]],df[idx[b]])>=MIN_DF]
+    return links
+
+
 def train(root=DEST):
     root.mkdir(exist_ok=True,parents=True)
     with np.load(V1/'all.npz') as z:
@@ -63,12 +73,7 @@ def train(root=DEST):
         df=z['df']
         emb=z['embedding']
         near=z['blend'][:,:5]
-    idx={t:i for i,t in enumerate(tags)}
-    with closing(read_db(SOURCE/'lex-100k/lexicon.sqlite')) as db:
-        lookup={w:idx[t] for w,t in db.execute('select word,tag from lookup')}
-        skip=nested(lookup,len(tags))
-        links=[(idx[a],idx[b]) for a,b in db.execute("select src,dst from link where kind in ('related','broader')")
-               if a in idx and b in idx and idx[a] not in skip[idx[b]] and min(df[idx[a]],df[idx[b]])>=MIN_DF]
+    links=known_pairs(tags,df)
     active=df>=MIN_DF
     results=[]
     for center in (False,True):
