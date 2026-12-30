@@ -151,3 +151,19 @@ ORDER BY works DESC;
 - 웹에서 `/tag-map` 또는 `/tag-map?tag=야구`를 연다. SQLite 파일이나 카탈로그가 없으면 메뉴에 표시하지 않는다. 태그와 군집은 브라우저에서 검색한다. 두 글자부터 제목이나 #작품번호도 조회한다.
 - 전체 지도는 ForceAtlas2 좌표와 Leiden 192개 군집을 쓴다. 군집 간 유사도는 군집 벡터의 코사인 값으로 읽는다. 화면 거리는 이 값과 다를 수 있다. 3배 미만에서 점선은 유사 군집을, 3배부터 실선은 NPMI + SVD 연관 태그를 잇는다.
 - 횟수는 OCR 전체에서 서로 다른 작품을 센 값이다. 카드와 제목 검색에는 현재 카탈로그의 공개 여부, 언어, 제외 조건을 적용한다. 카드는 최신 작품 번호부터 24편씩 보여 준다. 카탈로그를 갱신하면 제목 검색 색인도 다시 만든다.
+
+### FSCM 증분 갱신
+
+기존 스냅샷에 작품이 추가된 경우에만 사용한다. 이전 디렉터리에 `lex-dictionary`, `lex-100k`, `lex-works-all`, 기존 지도와 군집명이 있는 `lex-neighbors-v1`이 필요하다. 전체 재생에 쓰는 Rust 컴파일러, C++17, NumPy, SciPy, scikit-learn, igraph, Node와 Graphology를 준비한다. `../discovery`의 기존 스캐너를 사용한다.
+
+```sh
+# 이 디렉터리에서 실행한다. 현재 폴더의 로컬 Docker 서비스에서 읽기 전용 작품 DB 백업을 받는다.
+../.runtime/quality-env/bin/python -Bu refresh_fscm.py ~/Downloads/merged-0.fscm --container violet-local-web-1 --activate
+```
+
+- Docker 대신 `--catalog /path/to/data.db`로 SQLite 작품 DB를 지정할 수 있다. 구동 중인 SQLite 파일은 백업 API로 WAL까지 포함해 읽는다. 사용자 기록 DB는 입력에 포함되지 않는다.
+- 기본 입력은 `../outputs/discovery/current`가 가리키는 디렉터리이며 처음에는 `../outputs/discovery/engine`을 사용한다. 다른 초기 입력은 `--previous`로 지정한다. 원본이 동일하면 즉시 종료한다. 이 경우 작품 메타데이터만 따로 갱신하지 않는다.
+- 기존 FSCM의 헤더와 레코드, 텍스트를 복원해 SHA-256으로 검증한다. 사전과 스캐너가 같고 기존 작품 번호와 겹치지 않는 추가분만 검사한다. 기존 대사가 수정되거나 순서가 바뀌었거나 새 레코드가 원문 필드를 별도로 쓰는 경우에는 중단한다.
+- 새 작품별 태그와 전체 통계, NPMI + SVD, 작품 추천, 군집, 지도와 웹 색인을 별도 폴더에 계산한다. 이전 소속을 Leiden 초깃값으로 주고 자카드 유사도 합이 최대가 되도록 일대일 대응시킨다. 구성원 자카드가 0.5 이상이고 기존 대표 태그 상위 10개의 60% 이상이 남을 때만 기존 이름을 물려준다. 그 외에는 이름과 설명을 보류한다. 대응 기록은 `lex-neighbors-v1/continuity.json`에 쓴다.
+- 검증 통과 후 `--activate`가 있으면 `current` 심볼릭 링크만 교체한다. 이전 결과는 남는다. 이 옵션을 빼면 새 폴더만 만든다. 웹 서버에서 `DATA_DB_PATH`와 `TAG_MAP_DB_PATH`를 각각 `current/data.db`, `current/tag-map.sqlite`로 연결한다. 갱신 후 웹 서버를 재시작해 카탈로그 연결과 검색 캐시를 새로 연다. 개별 도구 실행 시에는 `VIOLET_ENGINE_DIR`, `VIOLET_OCR_SNAPSHOT`을 결과 루트로 설정하고 `VIOLET_CATALOG_PATH`에 해당 DB를 지정한다.
+- 명령 실행 시 한 번 갱신한다. 파일 감시나 예약 실행을 설치하지 않는다.

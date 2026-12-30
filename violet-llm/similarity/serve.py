@@ -1,12 +1,14 @@
 """Run the two prebuilt explorers on loopback, without serving the data directory."""
 import argparse
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from shutil import copyfileobj
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
-ENGINE = HERE.parent / "outputs/discovery/engine"
+ROOT = HERE.parent / 'outputs/discovery'
+ENGINE = Path(os.environ.get('VIOLET_ENGINE_DIR', ROOT / ('current' if (ROOT/'current').is_dir() else 'engine'))).expanduser()
 WORKS = ENGINE / "lex-neighbors-v1/index.html"
 RELATED = ENGINE / "lex-similarity-v1/index.html"
 PAGES = {"/": WORKS, "/clusters": WORKS, "/related": RELATED,

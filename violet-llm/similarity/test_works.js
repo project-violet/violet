@@ -29,7 +29,7 @@ for(const k of ['96','192','320']){
  const size=$('focus').children[0].children[1].children[0];
  size.value=k;size.onchange();assert.equal(state.size,k);
  const g=clusters[k];const members=g.groups.flatMap(x=>x.members);
- assert.equal(new Set(members).size,12232);
+ assert.equal(new Set(members).size,df.filter(n=>n>0).length);
  assert.ok(g.groups.every((x,i)=>x.members.every(t=>g.labels[t]===i)));
 }
 input('여친');assert.equal(tags[state.tag],'여자친구');

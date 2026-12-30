@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-ENGINE = HERE.parent / 'outputs/discovery/engine'
+ENGINE = Path(os.environ.get('VIOLET_ENGINE_DIR', HERE.parent / 'outputs/discovery/engine')).expanduser()
 SOURCE = Path(os.environ.get('VIOLET_OCR_SNAPSHOT', ENGINE)).expanduser()
 METHODS = ['npmi','cosine','jaccard','weighted','svd','blend']
 MIN_DF, MIN_CO, K, DIM, SEED = 10, 5, 50, 128, 271229

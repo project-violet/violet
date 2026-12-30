@@ -22,11 +22,11 @@ def graph_edges(links, scores):
     return pairs, weights
 
 
-def leiden(g, weights, resolution):
+def leiden(g, weights, resolution, initial=None):
     import igraph as ig
     ig.set_random_number_generator(random.Random(SEED))
     partition = g.community_leiden(objective_function='modularity', weights=weights,
-                                   resolution=resolution, n_iterations=4)
+                                   resolution=resolution, n_iterations=4, initial_membership=initial)
     return np.array(partition.membership)
 
 
@@ -75,7 +75,7 @@ def catalog(tags, df, labels, pairs, weights):
     return dict(labels=labels.tolist(), groups=groups)
 
 
-def project(source=SOURCE, path=OUTPUT):
+def project(source=SOURCE, path=OUTPUT, partitioner=None):
     import igraph as ig
     from tag_map import map_id
 
@@ -95,7 +95,9 @@ def project(source=SOURCE, path=OUTPUT):
     edges = np.searchsorted(active, pairs)
     graph = ig.Graph(n=len(active), edges=edges.tolist())
     log('Map nodes and edges', len(active), len(edges))
-    partitions = {k: leiden(graph, weights.tolist(), res) for k, res in RESOLUTIONS.items()}
+    partitions = {k: (leiden(graph, weights.tolist(), res) if partitioner is None
+                      else partitioner(graph, weights.tolist(), k, res, active))
+                  for k, res in RESOLUTIONS.items()}
     log('Leiden counts', {k: len(set(p)) for k, p in partitions.items()})
     coords = np.zeros((len(tags), 2))
     coords[active] = force_layout(old_xy[active], partitions[192], edges, weights)
