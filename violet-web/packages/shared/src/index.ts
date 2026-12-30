@@ -7,5 +7,6 @@ export * from './types/intensity.js';
 export * from './types/llm-search.js';
 export * from './types/message-search.js';
 export * from './types/recommendation.js';
+export * from './types/tag-map.js';
 export * from './utils/tag-parser.js';
 export * from './utils/date-convert.js';

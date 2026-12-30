@@ -14,6 +14,7 @@ import { AiSearchPage } from '../pages/AiSearchPage';
 import { MessageSearchPage } from '../pages/MessageSearchPage';
 import { LlmSearchPage } from '../pages/LlmSearchPage';
 import { HotPage } from '../pages/HotPage';
+const TagMapPage = lazy(() => import('../pages/TagMapPage'));
 const KeywordGraphPage = lazy(() => import('../pages/KeywordGraphPage').then((module) => ({ default: module.KeywordGraphPage })));
 const WorkExperimentPage = lazy(() => import('../pages/WorkExperimentPage').then((module) => ({ default: module.WorkExperimentPage })));
 const RecommendationPage = lazy(() => import('../pages/RecommendationPage'));
@@ -35,6 +36,7 @@ export function AppRoutes() {
         <Route path="message-search" element={<MessageSearchPage />} />
         <Route path="recommendations" element={<Suspense fallback={<LoadingSpinner />}><RecommendationPage /></Suspense>} />
         <Route path="llm-search" element={<LlmSearchPage />} />
+        <Route path="tag-map" element={<Suspense fallback={<LoadingSpinner />}><TagMapPage /></Suspense>} />
         <Route path="keyword-graph" element={<Suspense fallback={<LoadingSpinner />}><KeywordGraphPage /></Suspense>} />
         <Route path="work-experiment" element={<Suspense fallback={<LoadingSpinner />}><WorkExperimentPage /></Suspense>} />
         <Route path="author-similarity" element={<Suspense fallback={<LoadingSpinner />}><AuthorSimilarityPage /></Suspense>} />

@@ -137,3 +137,17 @@ ORDER BY position;
 SELECT name, works FROM tag WHERE cluster=(SELECT cluster FROM tag WHERE name='도서관')
 ORDER BY works DESC;
 ```
+
+## Violet Web 태그 탐색
+
+기존 태그 지도, 그래프, 군집명 검토 결과, 군집 유사도와 작품별 OCR 색인을 만든 뒤 이 디렉터리에서 실행한다. Python의 NumPy와 Node.js가 필요하다.
+
+```sh
+../.runtime/quality-env/bin/python -B web_atlas.py
+```
+
+- 기본 출력 경로는 `violet-web/packages/backend/data/tag-map.sqlite`다. 다른 경로를 쓰면 생성 시 `--output`과 웹 서버의 `TAG_MAP_DB_PATH`에 같은 절대 경로를 준다. 생성 시 `VIOLET_CATALOG_PATH`와 서버의 `DATA_DB_PATH`는 같은 작품 DB를 가리키게 한다.
+- 입력 사전, 등장 횟수, 그래프 버전과 군집 번호를 확인한 뒤 임시 파일을 생성하고 검사해서 교체한다. 작품명과 번호가 있는 비공개 데이터는 Git에 올리지 않는다. 서버에는 Python이나 LLM이 필요 없다.
+- 웹에서 `/tag-map` 또는 `/tag-map?tag=야구`를 연다. SQLite 파일이나 카탈로그가 없으면 메뉴에 표시하지 않는다. 태그와 군집은 브라우저에서 검색한다. 두 글자부터 제목이나 #작품번호도 조회한다.
+- 전체 지도는 ForceAtlas2 좌표와 Leiden 192개 군집을 쓴다. 군집 간 유사도는 군집 벡터의 코사인 값으로 읽는다. 화면 거리는 이 값과 다를 수 있다. 3배 미만에서 점선은 유사 군집을, 3배부터 실선은 NPMI + SVD 연관 태그를 잇는다.
+- 횟수는 OCR 전체에서 서로 다른 작품을 센 값이다. 카드와 제목 검색에는 현재 카탈로그의 공개 여부, 언어, 제외 조건을 적용한다. 카드는 최신 작품 번호부터 24편씩 보여 준다. 카탈로그를 갱신하면 제목 검색 색인도 다시 만든다.
