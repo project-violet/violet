@@ -1,0 +1,76 @@
+.selection {
+  display: grid;
+  gap: 9px;
+  font-size: .81rem;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--color-border);
+  grid-template-columns: minmax(0, 1fr);
+}
+.title, .bottom, .choices, .choices button, .bottom button, .bottom label, .preview a, .evidence div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.title, .bottom, .evidence div { justify-content: space-between; }
+.title button, .selection small { color: var(--color-text-secondary); }
+.title button { padding: 4px 0; font-size: .78rem; }
+.choices { flex-wrap: wrap; max-height: 114px; overflow-y: auto; }
+.choices button {
+  font-weight: 600;
+  font-size: .78rem;
+  border: 1px solid var(--color-primary);
+  background: var(--color-chip-bg-active);
+  padding: 6px 8px;
+  border-radius: 16px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.choices button[data-kind=groups] {
+  border-color: var(--taste-4);
+  background: color-mix(in srgb, var(--taste-4) 10%, var(--color-bg-elevated));
+}
+.choices svg, .bottom svg { flex: none; }
+.choices button:hover, .title button:hover, .preview a:hover { color: var(--color-primary); }
+.controls { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.controls select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 6px;
+  font: inherit;
+  min-height: 34px;
+  color: var(--color-text);
+  background-color: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.bottom { flex-wrap: wrap; }
+.bottom label { cursor: pointer; }
+.bottom input { accent-color: var(--color-primary); }
+.bottom button {
+  padding: 8px 9px;
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: .8rem;
+  font-weight: 600;
+  border-radius: var(--radius-md);
+}
+.preview { list-style: none; padding: 0; margin: 0; }
+.preview a { padding: 5px 0; font-size: .78rem; color: var(--color-text); }
+.preview b { width: 1.2em; flex: none; text-align: center; color: var(--color-primary); }
+.preview span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.evidence {
+  font-size: .73rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+.evidence div { flex-wrap: wrap; gap: 3px; }
+.evidence strong { color: var(--color-text); }
+.evidence p { margin-top: 4px; overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .selection { gap: 7px; }
+  .choices button { min-height: 34px; }
+  .bottom button, .controls select { min-height: 36px; }
+}

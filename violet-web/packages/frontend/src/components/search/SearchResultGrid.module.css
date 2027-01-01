@@ -5,6 +5,15 @@
   padding-bottom: 20px;
 }
 
+.withAction {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.withAction > :first-child { flex: 1; }
+
 .empty {
   text-align: center;
   padding: var(--spacing-xl);

@@ -55,8 +55,7 @@ def atlas():
                                   hue=round(shapes['hues'][k]), members=g['members'],
                                   similar=[[int(j), round(float(sim[k,j]), 5)] for j in order]))
     points = [[t, df[i], labels[i], *graph['xy'][i]] if df[i] else None for i,t in enumerate(tags)]
-    initial = next((i for i,p in enumerate(points) if p and p[0]=='야구'), groups[0]['members'][0])
-    return tags, df, pairs, dict(initial=initial, points=points, groups=public_groups, rings=shapes['rings'])
+    return tags, df, pairs, dict(points=points, groups=public_groups, rings=shapes['rings'])
 
 
 def build(destination, source=SOURCE, content=CATALOG):

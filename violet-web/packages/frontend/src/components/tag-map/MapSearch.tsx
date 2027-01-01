@@ -12,10 +12,14 @@ export function MapSearch({
   atlas,
   filter,
   onPick,
+  onGroup,
+  onWork,
 }: {
   atlas: TagAtlas;
   filter: MapFilter;
   onPick: (id: number) => void;
+  onGroup: (id: number) => void;
+  onWork?: (id: number) => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -45,7 +49,9 @@ export function MapSearch({
     setValue('');
     setCursor(0);
     input.current?.blur();
-    if (hit.kind === 'work') navigate('/article/' + hit.id);
+    if (hit.kind === 'work' && onWork) onWork(hit.id);
+    else if (hit.kind === 'work') navigate('/article/' + hit.id);
+    else if (hit.kind === 'group') onGroup(atlas.points[hit.id]![2]);
     else onPick(hit.id);
   }
   return (
@@ -113,7 +119,7 @@ export function MapSearch({
               >
                 <Icon size={15} />
                 <span>{hit.label}</span>
-                <small>{t('tagMap.' + hit.kind)}</small>
+                <small>{hit.kind === 'work' ? '#' + hit.id : t('tagMap.' + hit.kind)}</small>
               </button>
             );
           })}

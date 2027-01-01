@@ -104,6 +104,7 @@ def build(previous, root):
     py('group_layout')
     py('publish_local')
     py('web_atlas','--output',root/'tag-map.sqlite')
+    py('web_search')
     run('node','test_explore.js',root/'lex-similarity-v1/index.html')
     for test in ('test_works.js','test_cluster_graph.js'):
         run('node',test,root/'lex-neighbors-v1/index.html')

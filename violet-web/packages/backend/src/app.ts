@@ -24,6 +24,7 @@ export function createApp() {
 
   app.use(cors());
   app.use('/api/message-search/scoped', express.json({ limit: '64mb' }));
+  app.use(['/api/tag-map/search', '/api/tag-map/artists'], express.json({ limit: '2mb' }));
   app.use(express.json());
   app.use(requestLogger);
 

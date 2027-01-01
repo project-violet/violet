@@ -9,6 +9,7 @@ interface SearchResultGridProps {
   rankInfo?: Map<number, { rank: number; viewCount: number }>;
   keyboardSelectedId?: number;
   keyboardNavigation?: boolean;
+  renderAction?: (article: Article) => React.ReactNode;
 }
 
 export function SearchResultGrid({
@@ -16,6 +17,7 @@ export function SearchResultGrid({
   rankInfo,
   keyboardSelectedId,
   keyboardNavigation = false,
+  renderAction,
 }: SearchResultGridProps) {
   const { t } = useTranslation();
   const viewMode = useAppStore((s) => s.viewMode);
@@ -33,7 +35,7 @@ export function SearchResultGrid({
     >
       {articles.map((article) => {
         const ri = rankInfo?.get(article.Id);
-        return (
+        const card = (
           <ArticleCard
             key={article.Id}
             article={article}
@@ -43,6 +45,12 @@ export function SearchResultGrid({
             keyboardSelected={article.Id === keyboardSelectedId}
           />
         );
+        return renderAction ? (
+          <div className={styles.withAction} key={article.Id}>
+            {card}
+            {renderAction(article)}
+          </div>
+        ) : card;
       })}
     </div>
   );
