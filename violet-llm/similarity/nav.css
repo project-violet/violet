@@ -1,0 +1,14 @@
+header nav {
+  display:flex; gap:6px; padding:4px; background:#e9e7f3; border-radius:11px;
+}
+header nav a, header nav button {
+  color:inherit; text-align:center; text-decoration:none; font-weight:650;
+  padding:8px 12px; border-radius:9px; border:1px solid transparent;
+  min-width:98px; white-space:nowrap;
+}
+header nav a:hover {color:#6141bb; border-color:#6141bb}
+header nav .on {background:white; color:#6141bb; box-shadow:0 1px 4px #2f225319}
+@media(max-width:730px) {
+  header nav {width:100%; gap:2px}
+  header nav a, header nav button {flex:1; min-width:0; padding:8px 2px; font-size:14px}
+}

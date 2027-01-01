@@ -1,0 +1,83 @@
+.picker, .list button, .hits button, .actions, .actions button,
+.stats, .profile summary, .close, .values, .year {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.picker {
+  position: relative;
+  min-width: 0;
+  height: 39px;
+  padding: 0 10px;
+  background: var(--color-bg-elevated);
+  border: var(--line);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+}
+.picker:focus-within { border-color: var(--color-primary); }
+.picker input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  font-size: .87rem;
+}
+.picker svg, .profile svg { flex: none; }
+.hits {
+  position: absolute;
+  inset: calc(100% + 5px) 0 auto;
+  z-index: 8;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-elevated);
+  border: var(--line);
+  padding: 5px;
+  box-shadow: var(--shadow-md);
+  max-height: min(38dvh, 360px);
+  overflow: auto;
+}
+.list button, .hits button, .profile summary, .values, .year, .close {
+  border-radius: var(--radius-sm);
+  width: 100%;
+  text-align: left;
+  padding: 7px 4px;
+  min-height: 33px;
+  font-size: .81rem;
+}
+.hits button, .hits p { color: var(--color-text); padding: 9px; }
+.list span, .hits span, .year span, .values span, .close span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.hits small, .list small, .year small { color: var(--color-text-secondary); font-size: .74rem; white-space: nowrap; }
+.hits button[aria-selected=true], .profile summary:hover, .year:hover, .values:hover,
+.list button:hover, .hits button:hover, .close:hover { background: var(--color-bg-hover); }
+.profile, .browse {
+  font-variant-numeric: tabular-nums;
+  font-size: .8rem;
+}
+.browse h3:first-child { margin-top: 0; }
+.profile small, .browse small { line-height: 1.45; font-size: .74rem; }
+.profile summary, .stats { justify-content: space-between; }
+.profile h2 { font-size: 1.1rem; line-height: 1.25; overflow-wrap: anywhere; }
+.stats { margin: 7px 0; color: var(--color-text-secondary); flex-wrap: wrap; }
+.actions button { border-radius: var(--radius-sm); padding: 6px 8px; font-weight: 600; font-size: .78rem; }
+.actions { margin: 8px 0; flex-wrap: wrap; }
+.actions button { border: var(--line); flex: 1 auto; justify-content: center; min-height: 33px; }
+.actions button:hover, .actions button[aria-pressed=true], .year[aria-pressed=true] {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  background: var(--color-chip-bg-active);
+}
+.profile details { border-top: var(--line); margin-top: 4px; }
+.profile summary { cursor: pointer; font-weight: 600; }
+.profile details[open] summary svg { transform: rotate(180deg); }
+.compare { margin: 8px 0; padding: 6px; border: var(--line); border-radius: var(--radius-md); }
+.close { font-weight: 600; }
+.stats b, .list b, .values b:first-of-type { color: var(--color-primary); }
+.values b { min-width: 3.8em; text-align: right; font-size: .74rem; }
+@media (max-width: 767px) {
+  .picker input { font-size: 16px; }
+  .profile summary, .list button { min-height: 37px; }
+}

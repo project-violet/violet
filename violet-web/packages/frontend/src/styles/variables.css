@@ -26,6 +26,11 @@
   --color-tag-series: #6bb89e;
   --color-tag-group: #9b8abf;
   --color-tag-character: #c49070;
+  --taste-0: #89919f;
+  --taste-1: #619ed5;
+  --taste-2: #b298ff;
+  --taste-3: #ff819b;
+  --taste-4: #ffca64;
   --color-pagination-text: #fff;
   --color-pagination-btn-bg: rgba(255, 255, 255, 0.12);
   --color-pagination-btn-bg-hover: rgba(255, 255, 255, 0.22);
@@ -97,6 +102,11 @@
   --color-tag-series: #2e9e78;
   --color-tag-group: #7c5cbf;
   --color-tag-character: #c07840;
+  --taste-0: #747d8c;
+  --taste-1: #3179b4;
+  --taste-2: #774fc7;
+  --taste-3: #c02c5a;
+  --taste-4: #b46400;
   --color-pagination-text: #1a1a1a;
   --color-pagination-btn-bg: rgba(0, 0, 0, 0.08);
   --color-pagination-btn-bg-hover: rgba(0, 0, 0, 0.15);

@@ -11,6 +11,7 @@ import {
   Download,
   Flame,
   Home,
+  Map as MapIcon,
   Menu,
   MessageSquare,
   Monitor,
@@ -25,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useLocation } from 'react-router';
 import { useAppStore } from '../../stores/app-store';
+import { useTagMapStatus } from '../../hooks/useTagMap';
 import { isRouteAvailable } from '../../api/client';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { DiscordIcon } from '../icons/DiscordIcon';
@@ -57,6 +59,7 @@ const moreItems: NavItem[] = [
   { to: '/recommendations', labelKey: 'nav.recommendations', icon: Telescope, feature: 'message' },
   { to: '/ai-search', labelKey: 'nav.aiSearch', icon: Sparkles, feature: 'ai' },
   { to: '/llm-search', labelKey: 'nav.llmSearch', icon: BrainCircuit, feature: 'llm' },
+  { to: '/tag-map', labelKey: 'nav.tagMap', icon: MapIcon },
   { to: '/keyword-graph', labelKey: 'nav.keywordGraph', icon: Network },
   { to: '/work-experiment', labelKey: 'nav.workExperiment', icon: Beaker },
   { to: '/author-similarity', labelKey: 'nav.authorSimilarity', icon: UsersRound },
@@ -65,6 +68,7 @@ const moreItems: NavItem[] = [
 
 export function BottomNav() {
   const { t } = useTranslation();
+  const { data: hasMap } = useTagMapStatus();
   const location = useLocation();
   const hasRoomForShortcuts = useMediaQuery('(min-width: 600px)');
   const [isMoreOpen, setIsMoreOpen] = useState(false);
@@ -82,12 +86,13 @@ export function BottomNav() {
   const visibleMoreItems = useMemo(
     () => moreItems.filter((item) =>
       isRouteAvailable(item.to)
+      && (item.to !== '/tag-map' || hasMap)
       && (!hasRoomForShortcuts || !tabletItems.some((shortcut) => shortcut.to === item.to))
       && (item.feature !== 'ai' || aiSearchEnabled)
       && (item.feature !== 'message' || messageSearchEnabled)
       && (item.feature !== 'llm' || llmSearchEnabled)
     ),
-    [aiSearchEnabled, llmSearchEnabled, messageSearchEnabled, hasRoomForShortcuts],
+    [aiSearchEnabled, llmSearchEnabled, messageSearchEnabled, hasRoomForShortcuts, hasMap],
   );
   const isMoreActive = visibleMoreItems.some((item) => item.to === location.pathname);
 
@@ -124,6 +129,7 @@ export function BottomNav() {
                   <NavLink
                     key={item.to}
                     to={item.to}
+                    onClick={() => setIsMoreOpen(false)}
                     className={({ isActive }) =>
                       `${styles.moreLink} ${isActive ? styles.moreLinkActive : ''}`
                     }

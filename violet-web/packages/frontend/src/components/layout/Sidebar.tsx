@@ -1,9 +1,10 @@
 import { NavLink, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Home, Bookmark, Crop, History, Download, Settings, ChevronLeft, ChevronRight, Sparkles, Flame, Sun, Moon, Monitor, MessageSquareText, BrainCircuit, Network, FlaskConical, UsersRound, ChartNoAxesCombined, Telescope } from 'lucide-react';
+import { Home, Bookmark, Crop, History, Download, Settings, ChevronLeft, ChevronRight, Sparkles, Flame, Sun, Moon, Monitor, MessageSquareText, BrainCircuit, Map as MapIcon, Network, FlaskConical, UsersRound, ChartNoAxesCombined, Telescope } from 'lucide-react';
 import { DiscordIcon } from '../icons/DiscordIcon';
 import { GithubIcon } from '../icons/GithubIcon';
 import { useAppStore } from '../../stores/app-store';
+import { useTagMapStatus } from '../../hooks/useTagMap';
 import { isRouteAvailable } from '../../api/client';
 import styles from './Sidebar.module.css';
 
@@ -18,6 +19,7 @@ const navItems = [
   { to: '/message-search', labelKey: 'nav.messageSearch', icon: MessageSquareText },
   { to: '/recommendations', labelKey: 'nav.recommendations', icon: Telescope },
   { to: '/llm-search', labelKey: 'nav.llmSearch', icon: BrainCircuit },
+  { to: '/tag-map', labelKey: 'nav.tagMap', icon: MapIcon },
   { to: '/keyword-graph', labelKey: 'nav.keywordGraph', icon: Network },
   { to: '/work-experiment', labelKey: 'nav.workExperiment', icon: FlaskConical },
   { to: '/author-similarity', labelKey: 'nav.authorSimilarity', icon: UsersRound },
@@ -27,6 +29,7 @@ const navItems = [
 
 export function Sidebar() {
   const { t } = useTranslation();
+  const { data: hasMap } = useTagMapStatus();
   const navigate = useNavigate();
   const { themeColor, themeMode, sidebarCollapsed, toggleSidebar, setThemeMode, aiSearchEnabled, messageSearchEnabled, llmSearchEnabled } = useAppStore();
 
@@ -44,6 +47,7 @@ export function Sidebar() {
       <div className={styles.navLinks}>
         {navItems.filter((item) =>
           isRouteAvailable(item.to)
+          && (item.to !== '/tag-map' || hasMap)
           && (item.to !== '/ai-search' || aiSearchEnabled)
           && (!['/message-search', '/recommendations'].includes(item.to) || messageSearchEnabled)
           && (item.to !== '/llm-search' || llmSearchEnabled)

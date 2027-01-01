@@ -2,6 +2,7 @@ import path from 'path';
 import express from 'express';
 import cors from 'cors';
 import { contentRouter } from './routes/content.js';
+import { tagMapRouter } from './routes/tag-map.js';
 import { proxyRouter } from './routes/proxy.js';
 import { bookmarksRouter } from './routes/bookmarks.js';
 import { historyRouter } from './routes/history.js';
@@ -23,6 +24,7 @@ export function createApp() {
 
   app.use(cors());
   app.use('/api/message-search/scoped', express.json({ limit: '64mb' }));
+  app.use(['/api/tag-map/search', '/api/tag-map/artists'], express.json({ limit: '2mb' }));
   app.use(express.json());
   app.use(requestLogger);
 
@@ -30,6 +32,7 @@ export function createApp() {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
 
+  app.use('/api/tag-map', tagMapRouter);
   app.use('/api/content', contentRouter);
   app.use('/api/proxy', proxyRouter);
   app.use('/api/bookmarks', bookmarksRouter);
